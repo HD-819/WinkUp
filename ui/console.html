@@ -1,0 +1,1495 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WinkUp 控制台</title>
+<link rel="icon" href="winkup-icon.png">
+<style>
+  :root {
+    /* Glass surfaces are kept very sheer: >= 70% of the blurred backdrop stays visible. */
+    --bg: rgba(248, 249, 252, 0.10);
+    --sidebar: rgba(238, 241, 247, 0.08);
+    --card: rgba(255, 255, 255, 0.14);
+    --card-strong: rgba(255, 255, 255, 0.22);
+    --input-bg: rgba(255, 255, 255, 0.16);
+    --border: rgba(0, 0, 0, 0.12);
+    --hover-bg: rgba(0, 0, 0, 0.055);
+    --text: #1d1d1f;
+    --text-sec: #5c6169;
+    --accent: #0071e3;
+    --accent-hover: #0062c4;
+    --accent-soft: rgba(0, 113, 227, 0.14);
+    --danger: #e5484d;
+    --danger-soft: rgba(229, 72, 77, 0.12);
+    --success: #22a06b;
+    --toast-bg: rgba(28, 28, 32, 0.92);
+    --toast-text: #ffffff;
+    --solid-bg: #f3f5f8;
+    --solid-sidebar: #e9ecf2;
+    --solid-card: #ffffff;
+    --solid-input: #ffffff;
+    --glass-fallback: #dfe5ee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: rgba(18, 18, 26, 0.12);
+      --sidebar: rgba(22, 22, 32, 0.08);
+      --card: rgba(44, 44, 56, 0.12);
+      --card-strong: rgba(58, 58, 72, 0.20);
+      --input-bg: rgba(24, 24, 34, 0.16);
+      --border: rgba(255, 255, 255, 0.18);
+      --hover-bg: rgba(255, 255, 255, 0.075);
+      --text: #f5f5f7;
+      --text-sec: #a8a8b0;
+      --accent: #2997ff;
+      --accent-hover: #47a6ff;
+      --accent-soft: rgba(41, 151, 255, 0.20);
+      --danger: #ff6166;
+      --danger-soft: rgba(255, 97, 102, 0.14);
+      --success: #34d399;
+      --toast-bg: rgba(245, 245, 247, 0.94);
+      --toast-text: #1d1d1f;
+      --solid-bg: #19191d;
+      --solid-sidebar: #202026;
+      --solid-card: #27272e;
+      --solid-input: #1f1f25;
+      --glass-fallback: #252a33;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: rgba(18, 18, 26, 0.12);
+    --sidebar: rgba(22, 22, 32, 0.08);
+    --card: rgba(44, 44, 56, 0.12);
+    --card-strong: rgba(58, 58, 72, 0.20);
+    --input-bg: rgba(24, 24, 34, 0.16);
+    --border: rgba(255, 255, 255, 0.18);
+    --hover-bg: rgba(255, 255, 255, 0.075);
+    --text: #f5f5f7;
+    --text-sec: #a8a8b0;
+    --accent: #2997ff;
+    --accent-hover: #47a6ff;
+    --accent-soft: rgba(41, 151, 255, 0.20);
+    --danger: #ff6166;
+    --danger-soft: rgba(255, 97, 102, 0.14);
+    --success: #34d399;
+    --toast-bg: rgba(245, 245, 247, 0.94);
+    --toast-text: #1d1d1f;
+    --solid-bg: #19191d;
+    --solid-sidebar: #202026;
+    --solid-card: #27272e;
+    --solid-input: #1f1f25;
+    --glass-fallback: #252a33;
+  }
+
+  /* Opaque fallback when the acrylic glass effect is disabled */
+  html.solid-bg:root {
+    --bg: var(--solid-bg);
+    --sidebar: var(--solid-sidebar);
+    --card: var(--solid-card);
+    --card-strong: var(--solid-card);
+    --input-bg: var(--solid-input);
+    background: var(--solid-bg);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: transparent;
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    font-size: 15.5px;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  html.no-anim *, html.no-anim *::before, html.no-anim *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  .app { position: relative; z-index: 1; display: flex; height: 100vh; background: var(--bg); }
+
+  .sidebar {
+    width: 214px;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    padding: 18px 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .brand { padding: 2px 8px 16px; }
+  .brand-row { display: flex; align-items: center; gap: 8px; }
+  .brand-icon { width: 28px; height: 28px; border-radius: 7px; display: block; filter: drop-shadow(0 2px 5px rgba(10, 60, 140, 0.22)); }
+  .brand h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .brand p { font-size: 13px; color: var(--text-sec); margin-top: 4px; padding-left: 1px; }
+
+  .nav-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-sec);
+    font-family: inherit;
+    font-size: 14.5px;
+    font-weight: 500;
+    padding: 9px 12px;
+    border-radius: 9px;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .nav-btn:hover { background: var(--hover-bg); color: var(--text); }
+  .nav-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  .sidebar-footer {
+    margin-top: auto;
+    padding: 4px;
+  }
+  .sidebar-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 10px 10px;
+    border-radius: 10px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  .sidebar-option:hover { background: var(--card-strong); }
+  .sidebar-option input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    margin-top: 1px;
+    flex-shrink: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .sidebar-option-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .sidebar-option-title { font-size: 12px; font-weight: 600; color: var(--text); line-height: 1.35; }
+  .sidebar-option-sub { font-size: 10.8px; color: var(--text-sec); line-height: 1.4; }
+
+  .main {
+    flex: 1;
+    overflow-y: auto;
+    padding: 22px 28px 30px;
+    min-width: 0;
+  }
+  .main::-webkit-scrollbar { width: 8px; }
+  .main::-webkit-scrollbar-thumb { background: var(--hover-bg); border-radius: 99px; }
+  .page { display: none; }
+  .page.active { display: block; animation: pageIn 0.22s ease; }
+  @keyframes pageIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .page-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 18px;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .page-header h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  .btn {
+    height: 32px;
+    padding: 0 13px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--card-strong); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.danger { color: var(--danger); }
+  .btn.danger:hover { background: var(--danger-soft); }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  .search-input, .text-input, select, .translate-input {
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--input-bg);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 12.5px;
+    outline: none;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  }
+  .search-input, .text-input, select { height: 32px; padding: 0 10px; }
+  .search-input:focus, .text-input:focus, select:focus, .translate-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  input::placeholder, textarea::placeholder { color: var(--text-sec); opacity: 0.78; }
+  select option { background: var(--solid-card); color: var(--text); }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 10px;
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.28);
+  }
+
+  /* ===== Input Translation page ===== */
+  .translate-card { padding: 16px 18px 12px; }
+  .translate-input {
+    width: 100%;
+    min-height: 112px;
+    max-height: 260px;
+    padding: 12px 14px;
+    font-size: 14px;
+    line-height: 1.65;
+    resize: vertical;
+    display: block;
+  }
+  .translate-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 9px;
+    flex-wrap: wrap;
+  }
+  .translate-tip { font-size: 11.5px; color: var(--text-sec); }
+  .translate-status { font-size: 11.5px; color: var(--accent); font-weight: 500; }
+
+  .translate-placeholder { padding: 26px 22px; text-align: center; }
+  .placeholder-title { font-size: 14px; font-weight: 600; }
+  .placeholder-sub { font-size: 12px; color: var(--text-sec); margin-top: 6px; line-height: 1.55; }
+  .placeholder-tips {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .placeholder-tips span {
+    font-size: 11.5px;
+    color: var(--text-sec);
+    padding: 4px 10px;
+    border-radius: 99px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+  }
+
+  .result-card { padding: 18px 20px 18px; }
+  .result-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    margin-bottom: 12px;
+  }
+  .result-query {
+    font-size: 23px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+    word-break: break-word;
+  }
+  .result-query.sentence { font-size: 16px; font-weight: 600; line-height: 1.5; }
+  .result-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    margin-top: 5px;
+    font-size: 11.5px;
+    color: var(--text-sec);
+  }
+  .result-phonetic { color: var(--text-sec); }
+  .result-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 14px; }
+  .result-tab {
+    border: 1px solid var(--border);
+    background: var(--input-bg);
+    color: var(--text-sec);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 11px;
+    border-radius: 99px;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .result-tab:hover { color: var(--text); background: var(--card-strong); }
+  .result-tab.active { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+
+  .result-block + .result-block { margin-top: 14px; }
+  .result-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    color: var(--text-sec);
+    margin-bottom: 5px;
+  }
+  .result-trans {
+    font-size: 15px;
+    line-height: 1.75;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .result-def {
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--text-sec);
+    padding-left: 11px;
+    border-left: 2px solid var(--border);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .result-example {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    margin-bottom: 6px;
+  }
+  .result-example:last-child { margin-bottom: 0; }
+  .example-en { font-size: 12.5px; line-height: 1.55; color: var(--text); word-break: break-word; }
+  .example-zh { font-size: 12px; line-height: 1.5; color: var(--text-sec); margin-top: 2px; word-break: break-word; }
+  .result-extra { font-size: 12px; color: var(--text-sec); line-height: 1.6; }
+  .result-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
+  .result-tag {
+    font-size: 10.5px;
+    font-weight: 500;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    color: var(--text-sec);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .result-error { font-size: 14px; color: var(--text); line-height: 1.6; }
+  .result-hint { font-size: 12px; color: var(--text-sec); margin-top: 6px; line-height: 1.5; }
+  .result-loading {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13px;
+    color: var(--text-sec);
+    padding: 8px 2px;
+  }
+  .loading-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: pulse 1s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 0.35; transform: scale(0.8); }
+    50% { opacity: 1; transform: scale(1.15); }
+  }
+
+  /* ===== Dictionary / Vocab / History lists ===== */
+  .dict-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .dict-info { flex: 1; min-width: 0; }
+  .dict-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15.5px; flex-wrap: wrap; }
+  .lang-pill {
+    font-size: 12px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .dict-desc { font-size: 13.5px; color: var(--text-sec); margin-top: 4px; line-height: 1.5; }
+  .dict-meta { font-size: 12.5px; color: var(--text-sec); margin-top: 5px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .progress-bar {
+    height: 5px;
+    background: var(--border);
+    border-radius: 99px;
+    margin-top: 8px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.2s ease;
+  }
+
+  .list-item {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .item-word { font-weight: 650; font-size: 14.5px; }
+  .item-phonetic { font-size: 12px; color: var(--text-sec); margin-left: 6px; font-weight: 400; }
+  .item-trans { font-size: 12.5px; color: var(--text-sec); margin-top: 4px; white-space: pre-wrap; }
+  .item-meta { font-size: 11px; color: var(--text-sec); margin-top: 5px; }
+
+  /* ===== Settings ===== */
+  .setting-group { margin-bottom: 14px; padding: 14px 18px; }
+  .setting-group h3 { font-size: 13px; color: var(--text-sec); margin-bottom: 4px; font-weight: 600; }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--border);
+    gap: 16px;
+  }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-label { font-weight: 500; }
+  .setting-sub { font-size: 13px; color: var(--text-sec); margin-top: 2px; line-height: 1.5; }
+
+  .switch {
+    position: relative;
+    width: 38px;
+    height: 22px;
+    appearance: none;
+    background: var(--border);
+    border-radius: 99px;
+    cursor: pointer;
+    transition: background 0.18s;
+    flex-shrink: 0;
+  }
+  .switch:checked { background: var(--accent); }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 2px; left: 2px;
+    width: 18px; height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.18s;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+  }
+  .switch:checked::after { transform: translateX(16px); }
+
+  input[type="range"] { accent-color: var(--accent); cursor: pointer; }
+
+  .empty { text-align: center; padding: 48px 16px; color: var(--text-sec); font-size: 13px; }
+
+  .toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    padding: 9px 14px;
+    border-radius: 10px;
+    background: var(--toast-bg);
+    color: var(--toast-text);
+    font-size: 12.5px;
+    font-weight: 500;
+    opacity: 0;
+    transform: translateY(8px);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    pointer-events: none;
+    z-index: 20;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-row">
+        <img class="brand-icon" src="winkup-icon.png" alt="">
+        <h1>WinkUp</h1>
+      </div>
+      <p>全局划词翻译</p>
+    </div>
+    <button class="nav-btn active" data-page="translate">
+      <span>输入翻译</span>
+    </button>
+    <button class="nav-btn" data-page="dicts">
+      <span>词典下载中心</span>
+    </button>
+    <button class="nav-btn" data-page="vocab">
+      <span>生词本</span>
+    </button>
+    <button class="nav-btn" data-page="history">
+      <span>查询历史</span>
+    </button>
+    <button class="nav-btn" data-page="settings">
+      <span>触发与偏好设置</span>
+    </button>
+
+    <div class="sidebar-footer">
+      <button class="btn" id="hideToTrayBtn" style="width:100%;height:auto;padding:9px 10px;text-align:left;display:flex;flex-direction:column;gap:2px;">
+        <span class="sidebar-option-title">静默到后台</span>
+        <span class="sidebar-option-sub">收起控制台，托盘继续守护划词</span>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- Page 1: Input Translation -->
+    <section class="page active" id="page-translate">
+      <div class="page-header">
+        <h2>输入翻译</h2>
+        <div class="actions">
+          <button class="btn" id="clearInputBtn">清空</button>
+          <button class="btn primary" id="translateBtn">翻译</button>
+        </div>
+      </div>
+      <div class="card translate-card">
+        <textarea class="translate-input" id="translateInput" rows="4" spellcheck="false"
+          placeholder="输入要翻译的单词、短语或句子…"></textarea>
+        <div class="translate-bar">
+          <span class="translate-tip">支持英汉 / 汉英互译、长句翻译与多词典对照；Ctrl + Enter 快速翻译。</span>
+          <span class="translate-status" id="translateStatus"></span>
+        </div>
+      </div>
+      <div id="translateResult"></div>
+    </section>
+
+    <!-- Page 2: Dictionaries -->
+    <section class="page" id="page-dicts">
+      <div class="page-header">
+        <h2>词典下载中心</h2>
+        <div class="actions">
+          <button class="btn primary" id="importDictBtn">导入本地词典</button>
+        </div>
+      </div>
+      <div id="dictList"></div>
+    </section>
+
+    <!-- Page 3: Vocabulary -->
+    <section class="page" id="page-vocab">
+      <div class="page-header">
+        <h2>生词本</h2>
+        <div class="actions">
+          <input class="search-input" id="vocabSearch" placeholder="搜索生词或释义...">
+          <button class="btn" id="exportCsvBtn">导出 CSV</button>
+          <button class="btn primary" id="exportAnkiBtn">导出 Anki</button>
+        </div>
+      </div>
+      <div id="vocabList"></div>
+    </section>
+
+    <!-- Page 4: History -->
+    <section class="page" id="page-history">
+      <div class="page-header">
+        <h2>查询历史</h2>
+        <div class="actions">
+          <input class="search-input" id="histSearch" placeholder="搜索历史记录...">
+          <button class="btn danger" id="clearHistBtn">清空全部历史</button>
+        </div>
+      </div>
+      <div id="historyList"></div>
+    </section>
+
+    <!-- Page 5: Settings -->
+    <section class="page" id="page-settings">
+      <div class="page-header">
+        <h2>触发与偏好设置</h2>
+        <div class="actions">
+          <button class="btn" id="reopenGuideBtn">新手引导</button>
+          <button class="btn primary" id="saveCfgBtn">保存设置</button>
+        </div>
+      </div>
+
+      <div class="card setting-group">
+        <h3>触发方式（可自由组合）</h3>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">左键原地长按触发</div>
+            <div class="setting-sub">划词或指向单词后原地按住左键弹出翻译</div>
+          </div>
+          <input type="checkbox" class="switch" id="cfg_trigger_hold">
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">长按触发时长：<span id="holdMsVal">250</span> ms</div>
+            <div class="setting-sub">推荐 200ms–350ms，兼顾流畅与防误触</div>
+          </div>
+          <input type="range" min="150" max="600" step="25" id="cfg_hold_ms" style="width:160px;">
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">快捷键触发</div>
+            <div class="setting-sub">选中文本或指词后按一次快捷键立即弹出</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <select id="cfg_hotkey_mode">
+              <option value="alt">轻按 Alt</option>
+              <option value="shift">轻按 Shift</option>
+              <option value="ctrl_d">Ctrl + D</option>
+            </select>
+            <input type="checkbox" class="switch" id="cfg_trigger_hotkey">
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">鼠标中键触发</div>
+            <div class="setting-sub">点击鼠标滚轮中键直接查词</div>
+          </div>
+          <input type="checkbox" class="switch" id="cfg_trigger_middle">
+        </div>
+      </div>
+
+      <div class="card setting-group">
+        <h3>弹窗展示与动画</h3>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">翻译弹窗字号：<span id="fontSizeVal">14 px</span></div>
+            <div class="setting-sub">调整划词翻译弹窗内单词、释义与例句的文字大小（11–20 px）</div>
+          </div>
+          <input type="range" min="11" max="20" step="1" id="cfg_font_size" style="width:180px;">
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">优先展示的翻译源</div>
+            <div class="setting-sub">多来源结果中优先展示并默认选中该来源；选择「在线翻译优先」需开启在线翻译回退</div>
+          </div>
+          <select id="cfg_preferred_source" style="max-width:300px;">
+            <option value="auto">自动（按词典优先级）</option>
+            <option value="online">在线翻译优先</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">开启动画效果</div>
+            <div class="setting-sub">控制弹窗玻璃绽放、内容渐显与界面过渡；关闭后全部即时呈现</div>
+          </div>
+          <input type="checkbox" class="switch" id="cfg_animations">
+        </div>
+      </div>
+
+      <div class="card setting-group">
+        <h3>隐私与外观</h3>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">全局无痕模式（不计入历史）</div>
+            <div class="setting-sub">开启后所有查询均不写入历史记录</div>
+          </div>
+          <input type="checkbox" class="switch" id="cfg_incognito">
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">界面主题</div>
+            <div class="setting-sub">气泡与控制台的外观色彩</div>
+          </div>
+          <select id="cfg_theme">
+            <option value="auto">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">Windows 11 毛玻璃透明质感</div>
+            <div class="setting-sub">开启原生 Acrylic 桌面毛玻璃材质；关闭后切换为不透明纯色外观</div>
+          </div>
+          <input type="checkbox" class="switch" id="cfg_acrylic">
+        </div>
+      </div>
+
+      <div class="card setting-group">
+        <h3>在线翻译回退与自定义引擎</h3>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">长句或本地词典未命中时启用在线翻译</div>
+            <div class="setting-sub">优先使用上方已下载的离线词典，长句自动走在线翻译</div>
+          </div>
+          <input type="checkbox" class="switch" id="cfg_online_fallback">
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">在线翻译引擎</div>
+          </div>
+          <select id="cfg_online_engine">
+            <option value="bing">微软必应翻译（国内直连·免配置）</option>
+            <option value="youdao_free">有道翻译（国内直连·免配置）</option>
+            <option value="google">Google 免费翻译（免配置）</option>
+            <option value="deepseek">DeepSeek API（国内直连）</option>
+            <option value="qwen">通义千问 / 阿里云百炼（国内直连）</option>
+            <option value="zhipu">智谱 GLM（国内直连）</option>
+            <option value="siliconflow">硅基流动 SiliconFlow（国内直连）</option>
+            <option value="openai">OpenAI 兼容 API（自定义）</option>
+            <option value="deepl">DeepL API</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">发音读音源（全球多源容灾 + 弹窗内热切换）</div>
+            <div class="setting-sub">主源不可用时自动无缝切换至备用源或系统离线语音</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <select id="cfg_tts_source">
+              <option value="auto">自动按地区选择（推荐）</option>
+              <option value="youdao_us">有道美音（国内直连）</option>
+              <option value="youdao_uk">有道英音（国内直连）</option>
+              <option value="baidu">百度语音（国内直连·支持长句）</option>
+              <option value="google">Google TTS（海外）</option>
+              <option value="system">系统离线语音（无网可用）</option>
+            </select>
+            <button class="btn" id="testTtsBtn">试听</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">API Endpoint</div>
+          <input class="text-input" id="cfg_api_endpoint" style="width:320px;" placeholder="https://api.openai.com/v1/chat/completions">
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">API Key</div>
+          <input class="text-input" type="password" id="cfg_api_key" style="width:320px;" placeholder="选填（仅 OpenAI / DeepL 需要）">
+        </div>
+        <div class="setting-row">
+          <div class="setting-label">模型名称 (OpenAI 兼容)</div>
+          <input class="text-input" id="cfg_api_model" style="width:220px;" placeholder="gpt-4o-mini">
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">应用黑名单</div>
+            <div class="setting-sub">英文逗号分隔进程名，在这些应用内自动静默</div>
+          </div>
+          <input class="text-input" id="cfg_blacklist" style="width:280px;" placeholder="Photoshop.exe, cs2.exe">
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<!-- First-Run Onboarding Wizard -->
+<div id="onboardingModal" style="display:none;position:fixed;inset:0;z-index:110;background:rgba(0,0,0,0.18);align-items:center;justify-content:center;">
+  <div style="width:540px;max-width:92vw;max-height:88vh;overflow-y:auto;padding:26px 28px;border-radius:16px;background:var(--solid-bg, #ffffff);color:var(--text);border:1px solid var(--border);box-shadow:0 18px 50px rgba(0,0,0,0.22);">
+    <!-- Step 1: Region & Provider -->
+    <div id="obStep1">
+      <div style="font-size:20px;font-weight:700;margin-bottom:6px;">欢迎使用 WinkUp</div>
+      <div style="font-size:14px;color:var(--text-sec);margin-bottom:18px;line-height:1.5;">
+        首次启动，请先选择您所在的网络地区与首选在线翻译提供商（后续可随时在设置中更改）：
+      </div>
+
+      <div style="font-size:13px;font-weight:600;color:var(--text-sec);margin-bottom:8px;">1. 选择首选地区</div>
+      <div id="obRegionGrid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:16px;">
+        <button class="btn ob-region" data-region="cn" style="height:auto;padding:10px 12px;text-align:left;">
+          <div style="font-weight:600;">中国大陆</div>
+          <div style="font-size:12px;color:var(--text-sec);margin-top:2px;">必应 / 有道 / DeepSeek / 通义 / 智谱</div>
+        </button>
+        <button class="btn ob-region" data-region="us" style="height:auto;padding:10px 12px;text-align:left;">
+          <div style="font-weight:600;">美国 / 北美</div>
+          <div style="font-size:12px;color:var(--text-sec);margin-top:2px;">Google / Bing / OpenAI / DeepL</div>
+        </button>
+        <button class="btn ob-region" data-region="eu" style="height:auto;padding:10px 12px;text-align:left;">
+          <div style="font-weight:600;">欧洲地区</div>
+          <div style="font-size:12px;color:var(--text-sec);margin-top:2px;">DeepL / Google / Bing / OpenAI</div>
+        </button>
+        <button class="btn ob-region" data-region="other" style="height:auto;padding:10px 12px;text-align:left;">
+          <div style="font-weight:600;">亚太 / 其他地区</div>
+          <div style="font-size:12px;color:var(--text-sec);margin-top:2px;">Google / Bing / OpenAI / DeepL</div>
+        </button>
+      </div>
+
+      <div style="font-size:13px;font-weight:600;color:var(--text-sec);margin-bottom:8px;">2. 选择该地区的翻译提供商</div>
+      <select id="obProviderSel" style="width:100%;height:38px;font-size:14px;margin-bottom:10px;"></select>
+
+      <div id="obApiKeyWrap" style="display:none;margin-bottom:12px;">
+        <input class="text-input" type="password" id="obApiKeyInput" style="width:100%;height:36px;" placeholder="输入该提供商的 API Key（可留空稍后在设置中填写）">
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+        <button class="btn primary" id="obNextBtn" style="height:36px;padding:0 18px;">下一步：功能引导</button>
+      </div>
+    </div>
+
+    <!-- Step 2: 5-Item Quick Guide -->
+    <div id="obStep2" style="display:none;">
+      <div style="font-size:20px;font-weight:700;margin-bottom:6px;">30 秒上手 WinkUp</div>
+      <div style="font-size:14px;color:var(--text-sec);margin-bottom:14px;">掌握以下 5 个操作，即可快速上手查词与翻译：</div>
+
+      <div style="display:flex;flex-direction:column;gap:9px;margin-bottom:18px;font-size:13.5px;line-height:1.5;">
+        <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);">
+          <div style="font-weight:650;">1. 正常输入翻译</div>
+          <div style="color:var(--text-sec);font-size:12.5px;">在左侧「输入翻译」框中输入单词或长段文本，按 <b>Ctrl + Enter</b> 或点「翻译」即可对照查看。</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);">
+          <div style="font-weight:650;">2. 全局划词长按翻译</div>
+          <div style="color:var(--text-sec);font-size:12.5px;">在任意网页、PDF 或文档中划选文字，<b>手不松开停顿 350ms</b>（或轻按 <b>Alt</b>）即从光标展开玻璃卡片；点击卡片外任意位置关闭。</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);">
+          <div style="font-weight:650;">3. 调整阅读字号</div>
+          <div style="color:var(--text-sec);font-size:12.5px;">进入「触发与偏好设置」拖动「弹窗字号」滑块（11–20px 放大基准），实时调整弹窗字体大小。</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);">
+          <div style="font-weight:650;">4. 开关动画与毛玻璃</div>
+          <div style="color:var(--text-sec);font-size:12.5px;">在「触发与偏好设置」可一键开关「开启动画效果」与「毛玻璃透明质感」，流畅与极速自由切换。</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);">
+          <div style="font-weight:650;">5. 切换翻译提供商与离线词典</div>
+          <div style="color:var(--text-sec);font-size:12.5px;">在「触发与偏好设置」随时切换各地区在线引擎；在「词典下载中心」下载 77 万词离线词典，查词零延迟。</div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;gap:8px;">
+        <button class="btn" id="obBackBtn" style="height:36px;">上一步</button>
+        <button class="btn primary" id="obDoneBtn" style="height:36px;padding:0 20px;">开始使用 WinkUp</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="closeModal" style="display:none;position:fixed;inset:0;z-index:100;background:rgba(0,0,0,0.14);align-items:center;justify-content:center;">
+  <div style="width:368px;max-width:90vw;padding:22px 24px;border-radius:14px;background:var(--solid-bg, #ffffff);color:var(--text);border:1px solid var(--border);box-shadow:0 14px 40px rgba(0,0,0,0.18);">
+    <div style="font-size:17px;font-weight:700;margin-bottom:8px;">关闭控制台</div>
+    <div style="font-size:14px;color:var(--text-sec);line-height:1.55;margin-bottom:20px;">
+      请选择静默隐藏到系统托盘继续守护全局划词，还是完全退出 WinkUp？
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" id="modalCancelBtn">取消</button>
+      <button class="btn danger" id="modalExitBtn">完全退出</button>
+      <button class="btn primary" id="modalTrayBtn">静默到后台</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const post = (obj) => window.chrome && window.chrome.webview && window.chrome.webview.postMessage(obj);
+
+let state = { config: {}, catalog: [], vocab: [], history: [] };
+let translateView = { loading: false, query: '', result: null, tab: 0 };
+let settingsDirty = false;
+
+// Background lookups refresh the full state; never overwrite settings the user is still editing.
+document.getElementById('page-settings').addEventListener('input', () => { settingsDirty = true; });
+document.getElementById('page-settings').addEventListener('change', () => { settingsDirty = true; });
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return d.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function formatExchange(ex) {
+  if (!ex) return '';
+  const map = { p: '过去式', d: '过去分词', i: '现在分词', '3': '第三人称', s: '复数', r: '比较级', t: '最高级', '0': '原型' };
+  const parts = [];
+  ex.split('/').forEach(seg => {
+    const [k, v] = seg.split(':');
+    if (map[k] && v) parts.push(`${map[k]} ${v}`);
+  });
+  return parts.join(' · ');
+}
+
+document.querySelectorAll('.nav-btn').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('page-' + btn.dataset.page).classList.add('active');
+  };
+});
+
+/* ===================== 输入翻译 ===================== */
+function renderTranslate() {
+  const el = document.getElementById('translateResult');
+  const statusEl = document.getElementById('translateStatus');
+  const btn = document.getElementById('translateBtn');
+  btn.disabled = translateView.loading;
+  btn.textContent = translateView.loading ? '翻译中…' : '翻译';
+
+  if (translateView.loading) {
+    statusEl.textContent = '解析中…';
+    el.innerHTML = '<div class="card result-card"><div class="result-loading"><span class="loading-dot"></span>解析中，正在查询词典与在线翻译…</div></div>';
+    return;
+  }
+  statusEl.textContent = '';
+
+  if (!translateView.result) {
+    el.innerHTML = `
+      <div class="card translate-placeholder">
+        <div class="placeholder-title">开始输入翻译</div>
+        <div class="placeholder-sub">在上方输入英文单词、短语或整段文字，点击「翻译」或按 Ctrl + Enter。</div>
+        <div class="placeholder-tips">
+          <span>离线词典优先命中单词</span>
+          <span>长句自动走在线翻译</span>
+          <span>查询自动记入「查询历史」</span>
+        </div>
+      </div>`;
+    return;
+  }
+
+  const data = translateView.result;
+  const entries = data.entries || [];
+  if (!entries.length) {
+    el.innerHTML = `
+      <div class="card result-card">
+        <div class="result-top">
+          <div style="min-width:0;flex:1;">
+            <div class="result-query ${data.is_word ? '' : 'sentence'}">${escapeHtml(data.query || translateView.query)}</div>
+            <div class="result-meta"><span>${data.is_word ? '单词' : '句子 / 短语'}</span></div>
+          </div>
+        </div>
+        <div class="result-error">${escapeHtml(data.error || '未找到释义')}</div>
+        <div class="result-hint">可以在「词典下载中心」安装离线词典，或在「触发与偏好设置」中开启在线翻译。</div>
+      </div>`;
+    return;
+  }
+
+  const idx = Math.min(Math.max(translateView.tab || 0, 0), entries.length - 1);
+  const e = entries[idx];
+  const hasMultiple = entries.length > 1;
+  const copyText = e.translation || e.definition || data.query || '';
+  const tags = (e.tag || '').split(/\s+/).filter(Boolean).slice(0, 8);
+
+  let html = `<div class="card result-card">
+    <div class="result-top">
+      <div style="min-width:0;flex:1;">
+        <div class="result-query ${data.is_word ? '' : 'sentence'}">${escapeHtml(data.query || '')}</div>
+        <div class="result-meta">
+          ${e.phonetic ? `<span class="result-phonetic">/${escapeHtml(e.phonetic)}/</span>` : ''}
+          <span>${data.is_word ? '单词' : '句子 / 短语'}</span>
+          <span>来源：${escapeHtml(e.dict_name || '')}</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="copyResultBtn">复制译文</button>
+      </div>
+    </div>`;
+
+  if (hasMultiple) {
+    html += '<div class="result-tabs">' + entries.map((entry, i) =>
+      `<button class="result-tab ${i === idx ? 'active' : ''}" data-tab="${i}">${escapeHtml(entry.dict_name || ('词典 ' + (i + 1)))}</button>`
+    ).join('') + '</div>';
+  }
+
+  html += '<div class="result-body">';
+  if (e.translation) {
+    html += `<div class="result-block"><div class="result-label">释义</div><div class="result-trans">${escapeHtml(e.translation)}</div></div>`;
+  }
+  if (e.definition) {
+    html += `<div class="result-block"><div class="result-label">${e.translation ? '英文释义' : '释义'}</div><div class="result-def">${escapeHtml(e.definition)}</div></div>`;
+  }
+  if (e.examples && e.examples.length) {
+    html += '<div class="result-block"><div class="result-label">双语例句</div>' + e.examples.map(ex => `
+      <div class="result-example">
+        <div class="example-en">${escapeHtml(ex.en)}</div>
+        ${ex.zh ? `<div class="example-zh">${escapeHtml(ex.zh)}</div>` : ''}
+      </div>`).join('') + '</div>';
+  }
+  const exStr = formatExchange(e.exchange);
+  if (exStr) {
+    html += `<div class="result-block"><div class="result-label">词形变化</div><div class="result-extra">${escapeHtml(exStr)}</div></div>`;
+  }
+  if (tags.length) {
+    html += '<div class="result-tags">' + tags.map(t => `<span class="result-tag">${escapeHtml(t)}</span>`).join('') + '</div>';
+  }
+  html += '</div></div>';
+  el.innerHTML = html;
+
+  const copyBtn = document.getElementById('copyResultBtn');
+  if (copyBtn) {
+    copyBtn.onclick = () => {
+      post({ action: 'copy_text', text: copyText });
+      showToast('译文已复制');
+    };
+  }
+  el.querySelectorAll('.result-tab').forEach(tabBtn => {
+    tabBtn.onclick = () => {
+      translateView.tab = parseInt(tabBtn.dataset.tab, 10) || 0;
+      renderTranslate();
+    };
+  });
+}
+
+function doTranslate() {
+  const input = document.getElementById('translateInput');
+  const q = input.value.trim();
+  if (!q) {
+    showToast('请先输入要翻译的内容');
+    input.focus();
+    return;
+  }
+  if (translateView.loading) return;
+  translateView = { loading: true, query: q, result: null, tab: 0 };
+  renderTranslate();
+  post({ action: 'translate_text', query: q });
+}
+
+document.getElementById('translateBtn').onclick = doTranslate;
+document.getElementById('clearInputBtn').onclick = () => {
+  document.getElementById('translateInput').value = '';
+  translateView = { loading: false, query: '', result: null, tab: 0 };
+  renderTranslate();
+  document.getElementById('translateInput').focus();
+};
+document.getElementById('translateInput').addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    e.preventDefault();
+    doTranslate();
+  }
+});
+
+/* ===================== 词典下载中心 ===================== */
+function renderDicts() {
+  const el = document.getElementById('dictList');
+  el.innerHTML = '';
+
+  state.catalog.forEach(d => {
+    const card = document.createElement('div');
+    card.className = 'card dict-card';
+    card.dataset.id = d.id;
+
+    const info = document.createElement('div');
+    info.className = 'dict-info';
+    info.innerHTML = `
+      <div class="dict-title">
+        <span>${escapeHtml(d.name)}</span>
+        <span class="lang-pill">${escapeHtml(d.lang_pair)}</span>
+      </div>
+      <div class="dict-desc">${escapeHtml(d.description)}</div>
+      <div class="dict-meta">
+        <span>体积: ${escapeHtml(d.size_label)}</span>
+        ${d.installed ? `<span>词条数: ${Number(d.entry_count || 0).toLocaleString()}</span>` : ''}
+        <span class="dl-status">${escapeHtml(d.status_text || (d.installed ? (d.enabled ? '已启用' : '已停用') : '未下载'))}</span>
+      </div>
+      ${d.downloading ? `<div class="progress-bar"><div class="progress-fill" style="width:${d.download_progress}%"></div></div>` : ''}
+    `;
+
+    const acts = document.createElement('div');
+    acts.className = 'actions';
+    if (d.installed) {
+      const sw = document.createElement('input');
+      sw.type = 'checkbox';
+      sw.className = 'switch';
+      sw.checked = d.enabled;
+      sw.title = '启用/停用该词典';
+      sw.onchange = () => post({ action: 'toggle_dict', id: d.id, enabled: sw.checked });
+      acts.appendChild(sw);
+
+      const del = document.createElement('button');
+      del.className = 'btn danger';
+      del.textContent = '卸载';
+      del.onclick = () => post({ action: 'uninstall_dict', id: d.id });
+      acts.appendChild(del);
+    } else {
+      const dl = document.createElement('button');
+      dl.className = 'btn primary';
+      dl.textContent = d.downloading ? `下载中 ${d.download_progress}%` : '下载安装';
+      dl.disabled = d.downloading;
+      dl.onclick = () => {
+        d.downloading = true;
+        d.download_progress = 1;
+        d.status_text = '准备下载...';
+        renderDicts();
+        post({ action: 'download_dict', id: d.id });
+      };
+      acts.appendChild(dl);
+    }
+
+    card.appendChild(info);
+    card.appendChild(acts);
+    el.appendChild(card);
+  });
+}
+
+/* ===================== 生词本 ===================== */
+function renderVocab() {
+  const q = (document.getElementById('vocabSearch').value || '').trim().toLowerCase();
+  const list = state.vocab.filter(v => !q || v.word.toLowerCase().includes(q) || v.translation.toLowerCase().includes(q));
+  const el = document.getElementById('vocabList');
+  el.innerHTML = '';
+  if (!list.length) {
+    el.innerHTML = '<div class="empty">生词本暂无内容，划词后点击弹窗左下角「生词本」即可收藏。</div>';
+    return;
+  }
+  list.forEach(v => {
+    const card = document.createElement('div');
+    card.className = 'card list-item';
+    card.innerHTML = `
+      <div style="flex:1;min-width:0;">
+        <div><span class="item-word">${escapeHtml(v.word)}</span>${v.phonetic ? `<span class="item-phonetic">/${escapeHtml(v.phonetic)}/</span>` : ''}</div>
+        <div class="item-trans">${escapeHtml(v.translation)}</div>
+        <div class="item-meta">${escapeHtml(v.source_dict || '')} · ${fmtTime(v.created_at)}</div>
+      </div>
+    `;
+    const acts = document.createElement('div');
+    acts.className = 'actions';
+    const del = document.createElement('button');
+    del.className = 'btn danger';
+    del.textContent = '移除';
+    del.onclick = () => post({ action: 'remove_vocab', id: v.id });
+    acts.appendChild(del);
+    card.appendChild(acts);
+    el.appendChild(card);
+  });
+}
+
+/* ===================== 查询历史 ===================== */
+function renderHistory() {
+  const q = (document.getElementById('histSearch').value || '').trim().toLowerCase();
+  const list = state.history.filter(h => !q || h.query.toLowerCase().includes(q) || h.summary.toLowerCase().includes(q));
+  const el = document.getElementById('historyList');
+  el.innerHTML = '';
+  if (!list.length) {
+    el.innerHTML = '<div class="empty">暂无查询历史记录。</div>';
+    return;
+  }
+  list.forEach(h => {
+    const card = document.createElement('div');
+    card.className = 'card list-item';
+    card.innerHTML = `
+      <div style="flex:1;min-width:0;">
+        <div class="item-word">${escapeHtml(h.query)}</div>
+        <div class="item-trans">${escapeHtml(h.summary)}</div>
+        <div class="item-meta">${escapeHtml(h.source_dict || '')} · ${fmtTime(h.created_at)}</div>
+      </div>
+    `;
+    const acts = document.createElement('div');
+    acts.className = 'actions';
+    const addV = document.createElement('button');
+    addV.className = 'btn';
+    addV.textContent = '加生词本';
+    addV.onclick = () => {
+      post({ action: 'add_vocab_from_history', word: h.query, translation: h.summary, source_dict: h.source_dict });
+      showToast('已加入生词本');
+    };
+    const del = document.createElement('button');
+    del.className = 'btn danger';
+    del.textContent = '删除';
+    del.onclick = () => post({ action: 'remove_history', id: h.id });
+    acts.appendChild(addV);
+    acts.appendChild(del);
+    card.appendChild(acts);
+    el.appendChild(card);
+  });
+}
+
+/* ===================== 设置 ===================== */
+function populatePreferredSources() {
+  const sel = document.getElementById('cfg_preferred_source');
+  const c = state.config || {};
+  const cur = c.preferred_source || 'auto';
+  const opts = [
+    { value: 'auto', label: '自动（按词典优先级）' },
+    { value: 'online', label: '在线翻译优先' }
+  ];
+  (state.catalog || []).filter(d => d.installed).forEach(d => {
+    opts.push({ value: d.id, label: d.name + (d.enabled ? '' : '（已停用）') });
+  });
+  if (cur !== 'auto' && cur !== 'online' && !opts.some(o => o.value === cur)) {
+    opts.push({ value: cur, label: cur + '（当前不可用）' });
+  }
+  sel.innerHTML = '';
+  opts.forEach(o => {
+    const opt = document.createElement('option');
+    opt.value = o.value;
+    opt.textContent = o.label;
+    sel.appendChild(opt);
+  });
+  sel.value = cur;
+}
+
+function renderConfig() {
+  const c = state.config || {};
+  if (c.theme === 'dark' || c.theme === 'light') {
+    document.documentElement.setAttribute('data-theme', c.theme);
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+  document.documentElement.classList.toggle('solid-bg', c.acrylic_enabled === false);
+  document.documentElement.classList.toggle('no-anim', c.animations_enabled === false);
+  if (settingsDirty) return;
+
+  document.getElementById('cfg_trigger_hold').checked = !!c.trigger_hold;
+  document.getElementById('cfg_hold_ms').value = c.hold_duration_ms || 250;
+  document.getElementById('holdMsVal').textContent = c.hold_duration_ms || 250;
+  document.getElementById('cfg_trigger_hotkey').checked = !!c.trigger_hotkey;
+  document.getElementById('cfg_hotkey_mode').value = c.hotkey_mode || 'alt';
+  document.getElementById('cfg_trigger_middle').checked = !!c.trigger_middle_click;
+
+  const fontSize = c.font_size || 14;
+  document.getElementById('cfg_font_size').value = fontSize;
+  document.getElementById('fontSizeVal').textContent = fontSize + ' px';
+  document.getElementById('cfg_animations').checked = c.animations_enabled !== false;
+  populatePreferredSources();
+
+  document.getElementById('cfg_incognito').checked = !!c.incognito_mode;
+  document.getElementById('cfg_theme').value = c.theme || 'auto';
+  document.getElementById('cfg_acrylic').checked = c.acrylic_enabled !== false;
+  document.getElementById('cfg_online_fallback').checked = c.online_fallback !== false;
+  document.getElementById('cfg_online_engine').value = c.online_engine || 'google';
+  document.getElementById('cfg_tts_source').value = c.tts_source || 'auto';
+  document.getElementById('cfg_api_endpoint').value = c.api_endpoint || '';
+  document.getElementById('cfg_api_key').value = c.api_key || '';
+  document.getElementById('cfg_api_model').value = c.api_model || 'gpt-4o-mini';
+  document.getElementById('cfg_blacklist').value = (c.blacklist || []).join(', ');
+  if (c.onboarding_done === false && !window._obOpenedOnce) {
+    window._obOpenedOnce = true;
+    openOnboarding(c.region || 'cn', c.online_engine || '');
+  }
+}
+
+const REGION_PROVIDERS = {
+  cn: [
+    { id: 'bing',        label: '微软必应翻译（国内直连·免配置·推荐）', needKey: false },
+    { id: 'youdao_free', label: '有道翻译（国内直连·免配置）', needKey: false },
+    { id: 'deepseek',    label: 'DeepSeek API（国内直连）', needKey: true, ep: 'https://api.deepseek.com/chat/completions', model: 'deepseek-chat' },
+    { id: 'qwen',        label: '通义千问 / 阿里云百炼（国内直连）', needKey: true, ep: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', model: 'qwen-turbo' },
+    { id: 'zhipu',       label: '智谱 GLM（国内直连）', needKey: true, ep: 'https://open.bigmodel.cn/api/paas/v4/chat/completions', model: 'glm-4-flash' },
+    { id: 'siliconflow', label: '硅基流动 SiliconFlow（国内直连）', needKey: true, ep: 'https://api.siliconflow.cn/v1/chat/completions', model: 'Qwen/Qwen2.5-7B-Instruct' }
+  ],
+  us: [
+    { id: 'google',   label: 'Google 免费翻译（免配置·推荐）', needKey: false },
+    { id: 'bing',     label: 'Microsoft Bing Translate（免配置）', needKey: false },
+    { id: 'openai',   label: 'OpenAI API', needKey: true, ep: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' },
+    { id: 'deepl',    label: 'DeepL API', needKey: true, ep: 'https://api-free.deepl.com/v2/translate', model: '' }
+  ],
+  eu: [
+    { id: 'google',   label: 'Google 免费翻译（免配置·推荐）', needKey: false },
+    { id: 'deepl',    label: 'DeepL API（欧洲语种高精度）', needKey: true, ep: 'https://api-free.deepl.com/v2/translate', model: '' },
+    { id: 'bing',     label: 'Microsoft Bing Translate（免配置）', needKey: false },
+    { id: 'openai',   label: 'OpenAI API', needKey: true, ep: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' }
+  ],
+  other: [
+    { id: 'google',   label: 'Google 免费翻译（免配置·推荐）', needKey: false },
+    { id: 'bing',     label: 'Microsoft Bing Translate（免配置）', needKey: false },
+    { id: 'openai',   label: 'OpenAI API', needKey: true, ep: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' },
+    { id: 'deepl',    label: 'DeepL API', needKey: true, ep: 'https://api-free.deepl.com/v2/translate', model: '' }
+  ]
+};
+
+let obSelectedRegion = 'cn';
+
+function updateObProviders(region, preferredEngine) {
+  obSelectedRegion = REGION_PROVIDERS[region] ? region : 'cn';
+  document.querySelectorAll('.ob-region').forEach(b => {
+    const active = b.dataset.region === obSelectedRegion;
+    b.style.borderColor = active ? 'var(--accent)' : 'var(--border)';
+    b.style.background = active ? 'var(--accent-soft)' : 'var(--card)';
+  });
+  const sel = document.getElementById('obProviderSel');
+  const list = REGION_PROVIDERS[obSelectedRegion];
+  sel.innerHTML = '';
+  list.forEach(p => {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = p.label;
+    sel.appendChild(opt);
+  });
+  if (preferredEngine && list.some(p => p.id === preferredEngine)) {
+    sel.value = preferredEngine;
+  }
+  const syncKeyVis = () => {
+    const cur = list.find(p => p.id === sel.value);
+    document.getElementById('obApiKeyWrap').style.display = (cur && cur.needKey) ? 'block' : 'none';
+  };
+  sel.onchange = syncKeyVis;
+  syncKeyVis();
+}
+
+function openOnboarding(region, engine) {
+  document.getElementById('obStep1').style.display = 'block';
+  document.getElementById('obStep2').style.display = 'none';
+  updateObProviders(region || 'cn', engine || '');
+  document.getElementById('onboardingModal').style.display = 'flex';
+}
+
+document.querySelectorAll('.ob-region').forEach(btn => {
+  btn.onclick = () => updateObProviders(btn.dataset.region, '');
+});
+document.getElementById('obNextBtn').onclick = () => {
+  document.getElementById('obStep1').style.display = 'none';
+  document.getElementById('obStep2').style.display = 'block';
+};
+document.getElementById('obBackBtn').onclick = () => {
+  document.getElementById('obStep2').style.display = 'none';
+  document.getElementById('obStep1').style.display = 'block';
+};
+document.getElementById('obDoneBtn').onclick = () => {
+  const list = REGION_PROVIDERS[obSelectedRegion] || [];
+  const eng = document.getElementById('obProviderSel').value || 'bing';
+  const meta = list.find(p => p.id === eng) || {};
+  document.getElementById('onboardingModal').style.display = 'none';
+  settingsDirty = false;
+  post({
+    action: 'complete_onboarding',
+    region: obSelectedRegion,
+    online_engine: eng,
+    api_endpoint: meta.ep || '',
+    api_model: meta.model || '',
+    api_key: document.getElementById('obApiKeyInput').value.trim()
+  });
+  showToast('初始化配置完成，欢迎使用 WinkUp');
+};
+document.getElementById('reopenGuideBtn').onclick = () => {
+  const c = state.config || {};
+  openOnboarding(c.region || 'cn', c.online_engine || '');
+};
+
+document.getElementById('cfg_online_engine').onchange = (e) => {
+  const presets = {
+    deepseek:    { ep: 'https://api.deepseek.com/chat/completions', model: 'deepseek-chat' },
+    qwen:        { ep: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', model: 'qwen-turbo' },
+    zhipu:       { ep: 'https://open.bigmodel.cn/api/paas/v4/chat/completions', model: 'glm-4-flash' },
+    siliconflow: { ep: 'https://api.siliconflow.cn/v1/chat/completions', model: 'Qwen/Qwen2.5-7B-Instruct' },
+    openai:      { ep: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' },
+    deepl:       { ep: 'https://api-free.deepl.com/v2/translate', model: '' }
+  };
+  const p = presets[e.target.value];
+  if (p) {
+    document.getElementById('cfg_api_endpoint').value = p.ep;
+    if (p.model) document.getElementById('cfg_api_model').value = p.model;
+  }
+};
+
+document.getElementById('cfg_hold_ms').oninput = (e) => {
+  document.getElementById('holdMsVal').textContent = e.target.value;
+};
+document.getElementById('cfg_font_size').oninput = (e) => {
+  document.getElementById('fontSizeVal').textContent = e.target.value + ' px';
+};
+
+document.getElementById('hideToTrayBtn').onclick = () => {
+  post({ action: 'hide_to_tray' });
+};
+document.getElementById('modalCancelBtn').onclick = () => {
+  document.getElementById('closeModal').style.display = 'none';
+};
+document.getElementById('modalTrayBtn').onclick = () => {
+  document.getElementById('closeModal').style.display = 'none';
+  post({ action: 'hide_to_tray' });
+};
+document.getElementById('modalExitBtn').onclick = () => {
+  document.getElementById('closeModal').style.display = 'none';
+  post({ action: 'exit_app' });
+};
+
+document.getElementById('saveCfgBtn').onclick = () => {
+  const bl = document.getElementById('cfg_blacklist').value
+    .split(',').map(s => s.trim()).filter(Boolean);
+  settingsDirty = false;
+  post({
+    action: 'save_config',
+    config: {
+      trigger_hold: document.getElementById('cfg_trigger_hold').checked,
+      hold_duration_ms: parseInt(document.getElementById('cfg_hold_ms').value, 10) || 250,
+      trigger_hotkey: document.getElementById('cfg_trigger_hotkey').checked,
+      hotkey_mode: document.getElementById('cfg_hotkey_mode').value,
+      trigger_middle_click: document.getElementById('cfg_trigger_middle').checked,
+      incognito_mode: document.getElementById('cfg_incognito').checked,
+      theme: document.getElementById('cfg_theme').value,
+      acrylic_enabled: document.getElementById('cfg_acrylic').checked,
+      font_size: parseInt(document.getElementById('cfg_font_size').value, 10) || 14,
+      animations_enabled: document.getElementById('cfg_animations').checked,
+      preferred_source: document.getElementById('cfg_preferred_source').value,
+      silent_on_close: true,
+      online_fallback: document.getElementById('cfg_online_fallback').checked,
+      online_engine: document.getElementById('cfg_online_engine').value,
+      tts_source: document.getElementById('cfg_tts_source').value,
+      target_lang: 'zh-CN',
+      api_endpoint: document.getElementById('cfg_api_endpoint').value.trim(),
+      api_key: document.getElementById('cfg_api_key').value.trim(),
+      api_model: document.getElementById('cfg_api_model').value.trim(),
+      blacklist: bl
+    }
+  });
+  showToast('设置已保存并立即生效');
+};
+
+document.getElementById('testTtsBtn').onclick = () => {
+  const src = document.getElementById('cfg_tts_source').value || 'auto';
+  const sample = 'pronunciation';
+  const urls = {
+    youdao_us: 'https://dict.youdao.com/dictvoice?audio=' + sample + '&type=2',
+    youdao_uk: 'https://dict.youdao.com/dictvoice?audio=' + sample + '&type=1',
+    baidu: 'https://fanyi.baidu.com/gettts?lan=en&text=' + sample + '&spd=3&source=web',
+    google: 'https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=en&q=' + sample
+  };
+  const playFallback = () => {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(sample);
+      u.lang = 'en-US';
+      window.speechSynthesis.speak(u);
+    }
+  };
+  if (src === 'system') { playFallback(); return; }
+  const url = urls[src] || urls.youdao_us;
+  const a = new Audio(url);
+  a.onerror = playFallback;
+  a.play().catch(playFallback);
+};
+
+document.getElementById('importDictBtn').onclick = () => post({ action: 'import_dict_dialog' });
+document.getElementById('exportCsvBtn').onclick = () => post({ action: 'export_vocab', format: 'csv' });
+document.getElementById('exportAnkiBtn').onclick = () => post({ action: 'export_vocab', format: 'anki' });
+document.getElementById('clearHistBtn').onclick = () => post({ action: 'clear_history' });
+document.getElementById('vocabSearch').oninput = renderVocab;
+document.getElementById('histSearch').oninput = renderHistory;
+
+(() => {
+  const input = document.getElementById('translateInput');
+  input.placeholder = '输入要翻译的单词、短语或句子…\n按 Ctrl + Enter 快速翻译；英文单词会优先匹配已安装的离线词典。';
+  renderTranslate();
+})();
+
+if (window.chrome && window.chrome.webview) {
+  window.chrome.webview.addEventListener('message', (ev) => {
+    const msg = ev.data;
+    if (!msg) return;
+    if (msg.type === 'confirm_close') {
+      document.getElementById('closeModal').style.display = 'flex';
+    } else if (msg.type === 'state') {
+      state = msg;
+      renderDicts();
+      renderVocab();
+      renderHistory();
+      renderConfig();
+    } else if (msg.type === 'input_result') {
+      translateView.loading = false;
+      translateView.result = msg;
+      translateView.query = msg.query || translateView.query;
+      translateView.tab = 0;
+      renderTranslate();
+    } else if (msg.type === 'download_progress') {
+      const d = state.catalog.find(x => x.id === msg.id);
+      if (d) {
+        d.downloading = !msg.done;
+        d.download_progress = msg.progress;
+        d.status_text = msg.status;
+        renderDicts();
+      }
+      if (msg.done) showToast(msg.ok ? '词典安装完成' : msg.status);
+    } else if (msg.type === 'toast') {
+      showToast(msg.message);
+    }
+  });
+  post({ action: 'get_state' });
+}
+</script>
+</body>
+</html>

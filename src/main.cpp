@@ -1,0 +1,832 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#include <commdlg.h>
+#include <objbase.h>
+#include <algorithm>
+#include <atomic>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "types.h"
+#include "utf_util.h"
+#include "storage.h"
+#include "dict_manager.h"
+#include "selection.h"
+#include "hook.h"
+#include "webview_host.h"
+#include "resource.h"
+#include "../third_party/json/json.hpp"
+
+using json = nlohmann::json;
+
+constexpr UINT WM_TRAY_ICON        = WM_APP + 1;
+constexpr UINT WM_APP_LOOKUP_DONE  = WM_APP + 201;
+constexpr UINT WM_APP_DL_PROGRESS  = WM_APP + 202;
+constexpr UINT WM_APP_INPUT_DONE   = WM_APP + 203;
+constexpr UINT WM_APP_LOOKUP_UPDATE = WM_APP + 204;
+constexpr UINT_PTR TIMER_HOLD      = 1;
+
+constexpr UINT ID_TRAY_CONSOLE     = 1001;
+constexpr UINT ID_TRAY_INCOGNITO   = 1002;
+constexpr UINT ID_TRAY_PAUSE       = 1003;
+constexpr UINT ID_TRAY_EXIT        = 1004;
+
+struct AppState {
+    HINSTANCE hInst = nullptr;
+    HWND msg_hwnd = nullptr;
+    NOTIFYICONDATAW nid{};
+
+    Storage storage;
+    std::unique_ptr<DictManager> dict_mgr;
+    AppConfig config;
+    bool paused = false;
+    bool popup_pinned = false;
+
+    WebViewWindow popup_win;
+    WebViewWindow console_win;
+
+    std::wstring ui_dir;
+    std::wstring wv_data_dir;
+
+    POINT hold_pt{0, 0};
+    uint64_t hold_last_move_tick = 0;
+    bool hold_triggered = false;
+    std::atomic<uint64_t> lookup_seq{0};
+    std::atomic<uint64_t> input_seq{0};
+
+    std::mutex pending_mu;
+    std::string pending_popup_json;
+    std::string pending_dl_json;
+    std::string pending_input_json;
+};
+
+static AppState g_app;
+
+// Serialize JSON safely: legacy database rows may contain invalid UTF-8 bytes, which would
+// otherwise make nlohmann::json::dump() throw and silently drop the whole payload.
+static std::string dump_json(const json& j) {
+    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+static json config_to_json(const AppConfig& c) {
+    return {
+        {"trigger_hold", c.trigger_hold},
+        {"hold_duration_ms", c.hold_duration_ms},
+        {"trigger_middle_click", c.trigger_middle_click},
+        {"trigger_hotkey", c.trigger_hotkey},
+        {"hotkey_mode", c.hotkey_mode},
+        {"theme", c.theme},
+        {"acrylic_enabled", c.acrylic_enabled},
+        {"incognito_mode", c.incognito_mode},
+        {"font_size", c.font_size},
+        {"animations_enabled", c.animations_enabled},
+        {"preferred_source", c.preferred_source},
+        {"silent_on_close", c.silent_on_close},
+        {"onboarding_done", c.onboarding_done},
+        {"region", c.region},
+        {"tts_source", c.tts_source},
+        {"online_fallback", c.online_fallback},
+        {"online_engine", c.online_engine},
+        {"target_lang", c.target_lang},
+        {"api_endpoint", c.api_endpoint},
+        {"api_key", c.api_key},
+        {"api_model", c.api_model},
+        {"blacklist", c.blacklist}
+    };
+}
+
+static json catalog_to_json(const std::vector<DictCatalogItem>& list) {
+    json arr = json::array();
+    for (const auto& d : list) {
+        arr.push_back({
+            {"id", d.id},
+            {"name", d.name},
+            {"description", d.description},
+            {"lang_pair", d.lang_pair},
+            {"size_label", d.size_label},
+            {"entry_count", d.entry_count},
+            {"installed", d.installed},
+            {"enabled", d.enabled},
+            {"priority", d.priority},
+            {"downloading", d.downloading},
+            {"download_progress", d.download_progress},
+            {"status_text", d.status_text}
+        });
+    }
+    return arr;
+}
+
+static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool pending_online = false) {
+    json entries = json::array();
+    for (const auto& e : r.entries) {
+        json exs = json::array();
+        for (const auto& ex : e.examples) {
+            exs.push_back({{"en", ex.en}, {"zh", ex.zh}});
+        }
+        entries.push_back({
+            {"dict_id", e.dict_id},
+            {"dict_name", e.dict_name},
+            {"word", e.word},
+            {"phonetic", e.phonetic},
+            {"translation", e.translation},
+            {"definition", e.definition},
+            {"pos", e.pos},
+            {"tag", e.tag},
+            {"exchange", e.exchange},
+            {"examples", exs},
+            {"is_online", e.is_online}
+        });
+    }
+    return {
+        {"type", "lookup_result"},
+        {"query", r.query},
+        {"is_word", r.is_word},
+        {"entries", entries},
+        {"history_id", r.history_id},
+        {"in_vocab", r.in_vocab},
+        {"incognito", r.incognito},
+        {"pending_online", pending_online},
+        {"theme", cfg.theme},
+        {"acrylic_enabled", cfg.acrylic_enabled},
+        {"font_size", cfg.font_size},
+        {"animations_enabled", cfg.animations_enabled},
+        {"tts_source", cfg.tts_source},
+        {"region", cfg.region},
+        {"error", r.error}
+    };
+}
+
+static void sync_popup_hook_state() {
+    input_hook::set_popup_state(g_app.popup_win.hwnd(), g_app.popup_win.is_visible(), g_app.popup_pinned);
+}
+
+static void copy_utf8_to_clipboard(const std::string& text) {
+    std::wstring w = utf::to_wide(text);
+    if (!OpenClipboard(nullptr)) return;
+    EmptyClipboard();
+    size_t bytes = (w.size() + 1) * sizeof(wchar_t);
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (hMem) {
+        void* dst = GlobalLock(hMem);
+        if (dst) {
+            memcpy(dst, w.c_str(), bytes);
+            GlobalUnlock(hMem);
+            SetClipboardData(CF_UNICODETEXT, hMem);
+        }
+    }
+    CloseClipboard();
+}
+
+static void open_console_window();
+
+static void send_console_full_state() {
+    if (!g_app.console_win.is_created()) return;
+    auto vocab = g_app.storage.list_vocab("", 300);
+    auto hist  = g_app.storage.list_history("", 300);
+
+    json v_arr = json::array();
+    for (const auto& v : vocab) {
+        v_arr.push_back({
+            {"id", v.id}, {"word", v.word}, {"phonetic", v.phonetic},
+            {"translation", v.translation}, {"source_dict", v.source_dict},
+            {"created_at", v.created_at}
+        });
+    }
+    json h_arr = json::array();
+    for (const auto& h : hist) {
+        h_arr.push_back({
+            {"id", h.id}, {"query", h.query}, {"summary", h.summary},
+            {"source_dict", h.source_dict}, {"is_word", h.is_word},
+            {"created_at", h.created_at}
+        });
+    }
+
+    json payload = {
+        {"type", "state"},
+        {"config", config_to_json(g_app.config)},
+        {"catalog", catalog_to_json(g_app.dict_mgr->get_catalog())},
+        {"vocab", v_arr},
+        {"history", h_arr}
+    };
+    g_app.console_win.post_json(dump_json(payload));
+}
+
+static void handle_popup_message(const std::string& raw) {
+    try {
+        auto j = json::parse(raw);
+        std::string action = j.value("action", "");
+
+        if (action == "ready") {
+            g_app.popup_win.mark_page_ready();
+        } else if (action == "close") {
+            g_app.popup_pinned = false;
+            g_app.popup_win.hide();
+            sync_popup_hook_state();
+        } else if (action == "resize") {
+            int w = j.value("width", 372);
+            int h = j.value("height", 280);
+            if (w < 300) w = 300; if (w > 540) w = 540;
+            if (h < 140) h = 140; if (h > 560) h = 560;
+            g_app.popup_win.resize_popup(w, h);
+            sync_popup_hook_state();
+        } else if (action == "set_pin") {
+            g_app.popup_pinned = j.value("pinned", false);
+            sync_popup_hook_state();
+        } else if (action == "begin_drag") {
+            g_app.popup_win.begin_drag();
+        } else if (action == "open_console") {
+            open_console_window();
+        } else if (action == "copy_text") {
+            copy_utf8_to_clipboard(j.value("text", ""));
+        } else if (action == "toggle_vocab") {
+            std::string word = j.value("word", "");
+            bool add = j.value("add", true);
+            if (!word.empty()) {
+                if (add) {
+                    VocabItem v;
+                    v.word = word;
+                    v.phonetic = j.value("phonetic", "");
+                    v.translation = j.value("translation", "");
+                    v.source_dict = j.value("source_dict", "");
+                    v.created_at = utf::now_unix();
+                    g_app.storage.add_vocab(v);
+                } else {
+                    g_app.storage.remove_vocab_by_word(word);
+                }
+                send_console_full_state();
+            }
+        } else if (action == "skip_history") {
+            int64_t hid = j.value("history_id", int64_t(0));
+            if (hid > 0) {
+                g_app.storage.remove_history(hid);
+                send_console_full_state();
+            }
+        } else if (action == "toggle_incognito") {
+            g_app.config.incognito_mode = j.value("enabled", !g_app.config.incognito_mode);
+            g_app.storage.save_config(g_app.config);
+            send_console_full_state();
+        } else if (action == "set_tts_source") {
+            g_app.config.tts_source = j.value("source", "auto");
+            g_app.storage.save_config(g_app.config);
+            send_console_full_state();
+        }
+    } catch (...) {}
+}
+
+static void handle_console_message(const std::string& raw) {
+    try {
+        auto j = json::parse(raw);
+        std::string action = j.value("action", "");
+
+        if (action == "get_state") {
+            send_console_full_state();
+        } else if (action == "hide_to_tray") {
+            g_app.console_win.destroy();
+        } else if (action == "exit_app") {
+            g_app.console_win.destroy();
+            PostQuitMessage(0);
+        } else if (action == "complete_onboarding") {
+            g_app.config.onboarding_done = true;
+            g_app.config.region = j.value("region", g_app.config.region);
+            g_app.config.online_engine = j.value("online_engine", g_app.config.online_engine);
+            std::string ep = j.value("api_endpoint", "");
+            std::string mk = j.value("api_model", "");
+            std::string ak = j.value("api_key", "");
+            if (!ep.empty()) g_app.config.api_endpoint = ep;
+            if (!mk.empty()) g_app.config.api_model = mk;
+            if (!ak.empty()) g_app.config.api_key = ak;
+            g_app.storage.save_config(g_app.config);
+            g_app.dict_mgr->clear_cache();
+            send_console_full_state();
+        } else if (action == "save_config") {
+            auto c = j["config"];
+            g_app.config.trigger_hold = c.value("trigger_hold", g_app.config.trigger_hold);
+            g_app.config.hold_duration_ms = c.value("hold_duration_ms", g_app.config.hold_duration_ms);
+            if (g_app.config.hold_duration_ms < 120) g_app.config.hold_duration_ms = 120;
+            if (g_app.config.hold_duration_ms > 1000) g_app.config.hold_duration_ms = 1000;
+            g_app.config.trigger_middle_click = c.value("trigger_middle_click", g_app.config.trigger_middle_click);
+            g_app.config.trigger_hotkey = c.value("trigger_hotkey", g_app.config.trigger_hotkey);
+            g_app.config.hotkey_mode = c.value("hotkey_mode", g_app.config.hotkey_mode);
+            g_app.config.theme = c.value("theme", g_app.config.theme);
+            g_app.config.acrylic_enabled = c.value("acrylic_enabled", g_app.config.acrylic_enabled);
+            g_app.config.incognito_mode = c.value("incognito_mode", g_app.config.incognito_mode);
+            g_app.config.font_size = c.value("font_size", g_app.config.font_size);
+            if (g_app.config.font_size < 11) g_app.config.font_size = 11;
+            if (g_app.config.font_size > 20) g_app.config.font_size = 20;
+            g_app.config.animations_enabled = c.value("animations_enabled", g_app.config.animations_enabled);
+            g_app.config.preferred_source = c.value("preferred_source", g_app.config.preferred_source);
+            g_app.config.silent_on_close = c.value("silent_on_close", g_app.config.silent_on_close);
+            g_app.config.online_fallback = c.value("online_fallback", g_app.config.online_fallback);
+            g_app.config.online_engine = c.value("online_engine", g_app.config.online_engine);
+            g_app.config.tts_source = c.value("tts_source", g_app.config.tts_source);
+            g_app.config.target_lang = c.value("target_lang", g_app.config.target_lang);
+            g_app.config.api_endpoint = c.value("api_endpoint", g_app.config.api_endpoint);
+            g_app.config.api_key = c.value("api_key", g_app.config.api_key);
+            g_app.config.api_model = c.value("api_model", g_app.config.api_model);
+            if (c.contains("blacklist") && c["blacklist"].is_array()) {
+                g_app.config.blacklist = c["blacklist"].get<std::vector<std::string>>();
+            }
+            g_app.storage.save_config(g_app.config);
+            input_hook::update_config(g_app.config);
+            g_app.dict_mgr->clear_cache();
+
+            bool dark = (g_app.config.theme == "dark");
+            if (g_app.config.theme == "auto") {
+                DWORD val = 1, sz = sizeof(val);
+                if (RegGetValueW(HKEY_CURRENT_USER,
+                    L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                    L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &val, &sz) == ERROR_SUCCESS) {
+                    dark = (val == 0);
+                }
+            }
+            g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled);
+            g_app.console_win.apply_backdrop(dark, g_app.config.acrylic_enabled);
+            send_console_full_state();
+        } else if (action == "set_silent_on_close") {
+            g_app.config.silent_on_close = j.value("enabled", true);
+            g_app.storage.save_config(g_app.config);
+            send_console_full_state();
+        } else if (action == "translate_text") {
+            std::string q = utf::trim(j.value("query", ""));
+            if (!q.empty()) {
+                uint64_t seq = ++g_app.input_seq;
+                AppConfig cfg_copy = g_app.config;
+                std::thread([q, seq, cfg_copy]() {
+                    auto resp = g_app.dict_mgr->lookup(q, cfg_copy, true);
+                    if (seq != g_app.input_seq.load()) return;
+                    json msg = lookup_to_json(resp, cfg_copy);
+                    msg["type"] = "input_result";
+                    {
+                        std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                        g_app.pending_input_json = dump_json(msg);
+                    }
+                    PostMessageW(g_app.msg_hwnd, WM_APP_INPUT_DONE, 0, 0);
+                }).detach();
+            }
+        } else if (action == "download_dict") {
+            std::string id = j.value("id", "");
+            g_app.dict_mgr->start_download(id, [](const std::string& did, int pct, const std::string& st, bool done, bool ok) {
+                json msg = {
+                    {"type", "download_progress"},
+                    {"id", did}, {"progress", pct}, {"status", st}, {"done", done}, {"ok", ok}
+                };
+                {
+                    std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                    g_app.pending_dl_json = dump_json(msg);
+                }
+                PostMessageW(g_app.msg_hwnd, WM_APP_DL_PROGRESS, done ? 1 : 0, 0);
+            });
+        } else if (action == "import_dict_dialog") {
+            wchar_t file_buf[MAX_PATH] = {};
+            OPENFILENAMEW ofn{};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = g_app.console_win.hwnd();
+            ofn.lpstrFilter = L"词典文件 (*.csv;*.json;*.sqlite;*.db)\0*.csv;*.json;*.sqlite;*.db\0所有文件 (*.*)\0*.*\0";
+            ofn.lpstrFile = file_buf;
+            ofn.nMaxFile = MAX_PATH;
+            ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+            if (GetOpenFileNameW(&ofn)) {
+                std::string err;
+                bool ok = g_app.dict_mgr->import_local_file(utf::to_utf8(file_buf), "", err);
+                json toast = {{"type", "toast"}, {"ok", ok}, {"message", ok ? "本地词典导入成功" : err}};
+                g_app.console_win.post_json(dump_json(toast));
+                send_console_full_state();
+            }
+        } else if (action == "toggle_dict") {
+            g_app.dict_mgr->set_enabled(j.value("id", ""), j.value("enabled", true));
+            send_console_full_state();
+        } else if (action == "set_dict_priority") {
+            g_app.dict_mgr->set_priority(j.value("id", ""), j.value("priority", 50));
+            send_console_full_state();
+        } else if (action == "uninstall_dict") {
+            g_app.dict_mgr->uninstall_dict(j.value("id", ""));
+            send_console_full_state();
+        } else if (action == "remove_vocab") {
+            g_app.storage.remove_vocab_by_id(j.value("id", int64_t(0)));
+            send_console_full_state();
+        } else if (action == "export_vocab") {
+            std::string fmt = j.value("format", "csv");
+            wchar_t file_buf[MAX_PATH] = {};
+            wcscpy_s(file_buf, fmt == "anki" ? L"winkup_anki.txt" : L"winkup_vocab.csv");
+            OPENFILENAMEW ofn{};
+            ofn.lStructSize = sizeof(ofn);
+            ofn.hwndOwner = g_app.console_win.hwnd();
+            ofn.lpstrFilter = fmt == "anki"
+                ? L"Anki 制表符文本 (*.txt)\0*.txt\0"
+                : L"CSV 表格 (*.csv)\0*.csv\0";
+            ofn.lpstrFile = file_buf;
+            ofn.nMaxFile = MAX_PATH;
+            ofn.Flags = OFN_OVERWRITEPROMPT;
+            if (GetSaveFileNameW(&ofn)) {
+                std::string content = (fmt == "anki")
+                    ? g_app.storage.export_vocab_anki_tsv()
+                    : g_app.storage.export_vocab_csv();
+                std::ofstream out(file_buf, std::ios::binary);
+                out << content;
+                out.close();
+                json toast = {{"type", "toast"}, {"ok", true}, {"message", "生词本已导出"}};
+                g_app.console_win.post_json(dump_json(toast));
+            }
+        } else if (action == "remove_history") {
+            g_app.storage.remove_history(j.value("id", int64_t(0)));
+            send_console_full_state();
+        } else if (action == "clear_history") {
+            g_app.storage.clear_history();
+            send_console_full_state();
+        } else if (action == "add_vocab_from_history") {
+            VocabItem v;
+            v.word = j.value("word", "");
+            v.translation = j.value("translation", "");
+            v.source_dict = j.value("source_dict", "");
+            v.created_at = utf::now_unix();
+            g_app.storage.add_vocab(v);
+            send_console_full_state();
+        }
+    } catch (...) {}
+}
+
+static void open_console_window() {
+    g_app.console_win.create_console(
+        g_app.hInst, g_app.ui_dir, g_app.wv_data_dir,
+        handle_console_message,
+        []() {
+            // Console closed by the user: exit when background-silent mode is unchecked
+            if (!g_app.config.silent_on_close) {
+                PostQuitMessage(0);
+            }
+        },
+        g_app.config.acrylic_enabled
+    );
+}
+
+static void trigger_lookup_at(POINT pt, bool verify_stable = false) {
+    if (g_app.paused) return;
+    if (selection::is_foreground_blacklisted(g_app.config.blacklist)) return;
+
+    uint64_t seq = ++g_app.lookup_seq;
+    AppConfig cfg_copy = g_app.config;
+
+    std::thread([pt, seq, cfg_copy, verify_stable]() {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        std::string text = selection::capture_text(pt, true);
+        if (text.empty() || seq != g_app.lookup_seq.load()) {
+            CoUninitialize();
+            return;
+        }
+
+        // Hold-trigger stability guard: ensure selected text stays unchanged for 350ms
+        // so the popup never interrupts while the user is still dragging to select.
+        if (verify_stable) {
+            constexpr int stable_ms = 350;
+            constexpr int step_ms = 35;
+            for (int waited = 0; waited < stable_ms; waited += step_ms) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(step_ms));
+                if (seq != g_app.lookup_seq.load()) {
+                    CoUninitialize();
+                    return;
+                }
+                if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+                    CoUninitialize();
+                    return;
+                }
+                POINT cur{};
+                GetCursorPos(&cur);
+                int dx = cur.x - pt.x;
+                int dy = cur.y - pt.y;
+                if (dx * dx + dy * dy > 16) { // cursor moved > 4px while dragging
+                    CoUninitialize();
+                    return;
+                }
+            }
+            std::string text_after = selection::capture_text(pt, true);
+            if (text_after.empty() || text_after != text || seq != g_app.lookup_seq.load()) {
+                CoUninitialize();
+                return;
+            }
+        }
+
+        // Immediately show popup in "解析中…" state so the user never waits blindly!
+        {
+            LookupResponse loading_resp;
+            loading_resp.query = utf::normalize_pdf_text(text);
+            loading_resp.is_word = utf::is_single_word(loading_resp.query);
+            loading_resp.incognito = cfg_copy.incognito_mode;
+            json lj = lookup_to_json(loading_resp, cfg_copy, true);
+            lj["loading_text"] = "解析中…";
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                g_app.pending_popup_json = dump_json(lj);
+            }
+            PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_DONE,
+                         static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+        }
+
+        // Phase 1: local dictionaries first.
+        bool pending_online = false;
+        auto resp = g_app.dict_mgr->lookup(text, cfg_copy, true, &pending_online);
+        if (seq != g_app.lookup_seq.load()) {
+            CoUninitialize();
+            return;
+        }
+
+        const bool waiting_pure_online = resp.entries.empty() && pending_online;
+        auto phase1_time = std::chrono::steady_clock::now();
+
+        {
+            std::lock_guard<std::mutex> lk(g_app.pending_mu);
+            g_app.pending_popup_json = dump_json(lookup_to_json(resp, cfg_copy, pending_online));
+        }
+        PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
+
+        // Phase 2: fetch online translation / bilingual examples
+        if (pending_online) {
+            auto full = g_app.dict_mgr->complete_online_lookup(resp, cfg_copy, true);
+            if (seq != g_app.lookup_seq.load()) {
+                CoUninitialize();
+                return;
+            }
+            if (waiting_pure_online) {
+                // Ensure the "暂无释义，正在查找在线翻译…" state stays cleanly visible for >= 1s
+                // before transitioning into the full translation with animation.
+                while (seq == g_app.lookup_seq.load()) {
+                    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - phase1_time).count();
+                    if (elapsed >= 1000) break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                }
+                if (seq != g_app.lookup_seq.load()) {
+                    CoUninitialize();
+                    return;
+                }
+            }
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                g_app.pending_popup_json = dump_json(lookup_to_json(full, cfg_copy, false));
+            }
+            PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
+        }
+        CoUninitialize();
+    }).detach();
+}
+
+static void show_tray_menu(HWND hwnd) {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, ID_TRAY_CONSOLE, L"打开 WinkUp 控制台...");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (g_app.config.incognito_mode ? MF_CHECKED : 0),
+                ID_TRAY_INCOGNITO, L"无痕查词模式 (不计入历史)");
+    AppendMenuW(menu, MF_STRING | (g_app.paused ? MF_CHECKED : 0),
+                ID_TRAY_PAUSE, L"暂停全局划词");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, ID_TRAY_EXIT, L"退出 WinkUp");
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    SetForegroundWindow(hwnd);
+    TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, nullptr);
+    DestroyMenu(menu);
+}
+
+static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_TRAY_ICON:
+            if (lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK) {
+                open_console_window();
+            } else if (lp == WM_RBUTTONUP) {
+                show_tray_menu(hwnd);
+            }
+            return 0;
+
+        case WM_COMMAND:
+            switch (LOWORD(wp)) {
+                case ID_TRAY_CONSOLE:
+                    open_console_window();
+                    break;
+                case ID_TRAY_INCOGNITO:
+                    g_app.config.incognito_mode = !g_app.config.incognito_mode;
+                    g_app.storage.save_config(g_app.config);
+                    send_console_full_state();
+                    break;
+                case ID_TRAY_PAUSE:
+                    g_app.paused = !g_app.paused;
+                    break;
+                case ID_TRAY_EXIT:
+                    PostQuitMessage(0);
+                    break;
+            }
+            return 0;
+
+        case WM_APP_START_HOLD:
+            g_app.hold_pt = {static_cast<LONG>(wp), static_cast<LONG>(lp)};
+            g_app.hold_last_move_tick = GetTickCount64();
+            g_app.hold_triggered = false;
+            // Cheap 30ms poll: the mouse hook itself stays completely free of mouse-move work.
+            SetTimer(hwnd, TIMER_HOLD, 30, nullptr);
+            return 0;
+
+        case WM_APP_CANCEL_HOLD:
+            KillTimer(hwnd, TIMER_HOLD);
+            return 0;
+
+        case WM_TIMER:
+            if (wp == TIMER_HOLD) {
+                // Still holding the button? Dragging (>3px) resets the dwell anchor & cancels any
+                // in-flight stability check; once stationary, verify selection is unchanged for 350ms.
+                if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+                    KillTimer(hwnd, TIMER_HOLD);
+                    return 0;
+                }
+                POINT cur{};
+                GetCursorPos(&cur);
+                uint64_t now = GetTickCount64();
+                int dx = cur.x - g_app.hold_pt.x;
+                int dy = cur.y - g_app.hold_pt.y;
+                if (dx * dx + dy * dy > 9) {
+                    g_app.hold_pt = cur;
+                    g_app.hold_last_move_tick = now;
+                    g_app.hold_triggered = false;
+                    ++g_app.lookup_seq; // cancel any pending 350ms stability check
+                    return 0;
+                }
+                uint64_t pre_dwell = g_app.config.hold_duration_ms > 350
+                    ? static_cast<uint64_t>(g_app.config.hold_duration_ms - 350) : 60;
+                if (!g_app.hold_triggered && now - g_app.hold_last_move_tick >= pre_dwell) {
+                    g_app.hold_triggered = true;
+                    trigger_lookup_at(g_app.hold_pt, true);
+                }
+            }
+            return 0;
+
+        case WM_APP_FORCE_TRIGGER: {
+            POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
+            trigger_lookup_at(pt);
+            return 0;
+        }
+
+        case WM_APP_DISMISS_POPUP:
+            if (!g_app.popup_pinned) {
+                g_app.popup_win.hide();
+                sync_popup_hook_state();
+            }
+            return 0;
+
+        case WM_APP_LOOKUP_DONE: {
+            POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
+            std::string payload;
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                payload = g_app.pending_popup_json;
+            }
+            if (!payload.empty()) {
+                if (!g_app.popup_pinned || !g_app.popup_win.is_visible()) {
+                    g_app.popup_win.show_popup_near(pt, 372, 280, g_app.config.animations_enabled);
+                }
+                g_app.popup_win.post_json(payload);
+                sync_popup_hook_state();
+                if (g_app.console_win.is_created()) {
+                    send_console_full_state();
+                }
+            }
+            return 0;
+        }
+
+        case WM_APP_LOOKUP_UPDATE: {
+            std::string payload;
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                payload = g_app.pending_popup_json;
+            }
+            if (!payload.empty() && g_app.popup_win.is_visible()) {
+                g_app.popup_win.post_json(payload);
+                sync_popup_hook_state();
+                if (g_app.console_win.is_created()) send_console_full_state();
+            }
+            return 0;
+        }
+
+        case WM_APP_INPUT_DONE: {
+            std::string payload;
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                payload = g_app.pending_input_json;
+            }
+            if (g_app.console_win.is_created() && !payload.empty()) {
+                g_app.console_win.post_json(payload);
+                send_console_full_state();
+            }
+            return 0;
+        }
+
+        case WM_APP_DL_PROGRESS: {
+            std::string payload;
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                payload = g_app.pending_dl_json;
+            }
+            if (g_app.console_win.is_created() && !payload.empty()) {
+                g_app.console_win.post_json(payload);
+                if (wp == 1) send_console_full_state();
+            }
+            return 0;
+        }
+
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
+    // Single instance check
+    HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Global\\WinkUpSingleInstanceMutex");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        HWND existing = FindWindowW(L"WinkUpConsoleClass", nullptr);
+        if (existing) {
+            ShowWindow(existing, SW_RESTORE);
+            SetForegroundWindow(existing);
+        } else if (HWND tray = FindWindowW(L"WinkUpTrayClass", nullptr)) {
+            PostMessageW(tray, WM_COMMAND, ID_TRAY_CONSOLE, 0);
+        }
+        if (hMutex) CloseHandle(hMutex);
+        return 0;
+    }
+
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+
+    g_app.hInst = hInst;
+    auto data_root = utf::data_dir();
+    g_app.ui_dir = (utf::exe_dir() / L"ui").wstring();
+    g_app.wv_data_dir = (data_root / L"webview2").wstring();
+
+    // Init SQLite storage & dict manager
+    std::string user_db = utf::to_utf8((data_root / L"userdata.sqlite").wstring());
+    g_app.storage.init(user_db);
+    g_app.config = g_app.storage.load_config();
+    if (lpCmdLine && wcsstr(lpCmdLine, L"--first-run") != nullptr) {
+        g_app.config.onboarding_done = false;
+    }
+    g_app.dict_mgr = std::make_unique<DictManager>(g_app.storage);
+
+    // Create message-only coordinator window
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = tray_wnd_proc;
+    wc.hInstance = hInst;
+    wc.lpszClassName = L"WinkUpTrayClass";
+    RegisterClassExW(&wc);
+
+    g_app.msg_hwnd = CreateWindowExW(0, L"WinkUpTrayClass", L"WinkUpHost",
+                                     0, 0, 0, 0, 0, nullptr, nullptr, hInst, nullptr);
+
+    // Setup System Tray Icon
+    HICON hTrayIcon = static_cast<HICON>(LoadImageW(
+        hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+    g_app.nid.cbSize = sizeof(g_app.nid);
+    g_app.nid.hWnd = g_app.msg_hwnd;
+    g_app.nid.uID = 1;
+    g_app.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    g_app.nid.uCallbackMessage = WM_TRAY_ICON;
+    g_app.nid.hIcon = hTrayIcon ? hTrayIcon : LoadIconW(nullptr, IDI_APPLICATION);
+    wcscpy_s(g_app.nid.szTip, L"WinkUp - 全局划词翻译");
+    Shell_NotifyIconW(NIM_ADD, &g_app.nid);
+
+    // Pre-create hidden lightweight popup window for <20ms instant display
+    g_app.popup_win.create_popup(hInst, g_app.ui_dir, g_app.wv_data_dir, handle_popup_message,
+                                 g_app.config.acrylic_enabled);
+
+    // Install global mouse & keyboard hooks
+    input_hook::update_config(g_app.config);
+    input_hook::install(g_app.msg_hwnd);
+    sync_popup_hook_state();
+
+    // Warm up UI Automation off the UI thread so the first selection capture is fast
+    selection::warm_up();
+
+    // Always open console window on app launch (no silent startup)
+    open_console_window();
+
+    MSG msg{};
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    input_hook::uninstall();
+    Shell_NotifyIconW(NIM_DELETE, &g_app.nid);
+    if (hTrayIcon) DestroyIcon(hTrayIcon);
+    g_app.console_win.destroy();
+    g_app.popup_win.destroy();
+    g_app.storage.close();
+    CoUninitialize();
+    if (hMutex) CloseHandle(hMutex);
+    return 0;
+}

@@ -1,0 +1,20 @@
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include "types.h"
+
+constexpr UINT WM_APP_FORCE_TRIGGER = WM_APP + 101;
+constexpr UINT WM_APP_DISMISS_POPUP = WM_APP + 102;
+constexpr UINT WM_APP_START_HOLD    = WM_APP + 103;
+constexpr UINT WM_APP_CANCEL_HOLD   = WM_APP + 104;
+
+namespace input_hook {
+
+bool install(HWND target_hwnd);
+void uninstall();
+void update_config(const AppConfig& cfg);
+void set_popup_state(HWND popup_hwnd, bool visible, bool pinned);
+
+} // namespace input_hook

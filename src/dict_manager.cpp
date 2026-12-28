@@ -1,0 +1,1238 @@
+#include "dict_manager.h"
+#include "utf_util.h"
+#include "../third_party/sqlite/sqlite3.h"
+#include "../third_party/json/json.hpp"
+#include <winhttp.h>
+#include <algorithm>
+#include <atomic>
+#include <fstream>
+#include <filesystem>
+#include <thread>
+#include <sstream>
+
+using json = nlohmann::json;
+namespace fs = std::filesystem;
+
+// After a failed online request (e.g. translate endpoint unreachable without a proxy) skip further
+// attempts for a short while so every lookup fails fast instead of stalling on network timeouts.
+static std::atomic<uint64_t> g_online_down_until{0};
+
+static bool is_mostly_cjk(const std::string& text) {
+    size_t cjk_lead = 0;
+    for (unsigned char c : text) {
+        if (c >= 0xE4 && c <= 0xE9) ++cjk_lead;
+    }
+    // A CJK character is 3 UTF-8 bytes; treat the text as Chinese when >= 60% of bytes are CJK.
+    return cjk_lead > 0 && cjk_lead * 5 >= text.size();
+}
+
+DictManager::DictManager(Storage& storage) : storage_(storage) {
+    init_builtin_catalog();
+}
+
+void DictManager::init_builtin_catalog() {
+    catalog_ = {
+        {
+            "ecdict-standard",
+            "ECDICT 标准英汉词典 (77万词·推荐)",
+            "开源完整英汉词库，77万+词条，含音标、词性、中英双语释义、四六级/雅思/托福标签与词形变化。",
+            "EN -> ZH",
+            "ecdict_csv",
+            "https://raw.githubusercontent.com/skywind3000/ECDICT/master/ecdict.csv",
+            "63 MB",
+            0, false, true, 10, false, 0, ""
+        },
+        {
+            "ecdict-full",
+            "ECDICT 预建 SQLite 版 (免解析)",
+            "官方预构建 SQLite 数据库压缩包（77万词条），解压即用无需建立索引。",
+            "EN -> ZH",
+            "ecdict_sqlite_zip",
+            "https://github.com/skywind3000/ECDICT/releases/download/1.0.28/ecdict-sqlite-28.zip",
+            "207 MB",
+            0, false, true, 20, false, 0, ""
+        },
+        {
+            "webster-en",
+            "Webster 英英词典 (10万+词)",
+            "经典开源英英释义词典，适合对照阅读英文原版详细释义。",
+            "EN -> EN",
+            "webster_json",
+            "https://raw.githubusercontent.com/matthewreagan/WebstersEnglishDictionary/master/dictionary_compact.json",
+            "21.4 MB",
+            0, false, true, 30, false, 0, ""
+        },
+        {
+            "cs-glossary",
+            "计算机与开发高频词典 (离线内置)",
+            "专为程序员整理的架构、系统、网络与前端高频术语中英对照，无需联网瞬间安装。",
+            "EN -> ZH",
+            "builtin_cs",
+            "builtin://cs-glossary",
+            "0.1 MB",
+            0, false, true, 5, false, 0, ""
+        }
+    };
+}
+
+std::vector<DictCatalogItem> DictManager::get_catalog() {
+    std::lock_guard<std::mutex> lk(mu_);
+    auto installed = storage_.list_installed_dicts();
+    std::unordered_map<std::string, Storage::InstalledDictMeta> inst_map;
+    for (const auto& m : installed) inst_map[m.id] = m;
+
+    std::vector<DictCatalogItem> out = catalog_;
+    for (auto& item : out) {
+        auto it = inst_map.find(item.id);
+        if (it != inst_map.end()) {
+            item.installed = true;
+            item.enabled = it->second.enabled;
+            item.priority = it->second.priority;
+            item.entry_count = it->second.entry_count;
+            inst_map.erase(it);
+        } else {
+            item.installed = false;
+        }
+    }
+    // Append user-imported local dictionaries
+    for (const auto& [id, m] : inst_map) {
+        DictCatalogItem custom;
+        custom.id = m.id;
+        custom.name = m.name;
+        custom.description = "本地导入词典";
+        custom.lang_pair = m.lang_pair;
+        custom.format = "local_sqlite";
+        custom.size_label = "本地";
+        custom.entry_count = m.entry_count;
+        custom.installed = true;
+        custom.enabled = m.enabled;
+        custom.priority = m.priority;
+        out.push_back(std::move(custom));
+    }
+    std::sort(out.begin(), out.end(), [](const DictCatalogItem& a, const DictCatalogItem& b) {
+        if (a.installed != b.installed) return a.installed > b.installed;
+        return a.priority < b.priority;
+    });
+    return out;
+}
+
+void DictManager::clear_cache() {
+    std::lock_guard<std::mutex> lk(mu_);
+    lru_list_.clear();
+    lru_map_.clear();
+}
+
+bool DictManager::set_enabled(const std::string& dict_id, bool enabled) {
+    clear_cache();
+    return storage_.set_dict_enabled(dict_id, enabled);
+}
+
+bool DictManager::set_priority(const std::string& dict_id, int priority) {
+    clear_cache();
+    return storage_.set_dict_priority(dict_id, priority);
+}
+
+bool DictManager::uninstall_dict(const std::string& dict_id) {
+    clear_cache();
+    auto installed = storage_.list_installed_dicts();
+    for (const auto& m : installed) {
+        if (m.id == dict_id) {
+            std::error_code ec;
+            fs::remove(utf::to_wide(m.file_path), ec);
+            break;
+        }
+    }
+    return storage_.remove_installed_dict(dict_id);
+}
+
+static std::vector<std::string> parse_csv_line(const std::string& line) {
+    std::vector<std::string> fields;
+    std::string cur;
+    bool in_quotes = false;
+    for (size_t i = 0; i < line.size(); ++i) {
+        char c = line[i];
+        if (in_quotes) {
+            if (c == '"') {
+                if (i + 1 < line.size() && line[i + 1] == '"') {
+                    cur.push_back('"');
+                    ++i;
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                cur.push_back(c);
+            }
+        } else {
+            if (c == '"') {
+                in_quotes = true;
+            } else if (c == ',') {
+                fields.push_back(std::move(cur));
+                cur.clear();
+            } else if (c != '\r') {
+                cur.push_back(c);
+            }
+        }
+    }
+    fields.push_back(std::move(cur));
+    return fields;
+}
+
+static std::string unescape_newlines(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size() && s[i + 1] == 'n') {
+            out.push_back('\n');
+            ++i;
+        } else {
+            out.push_back(s[i]);
+        }
+    }
+    return out;
+}
+
+static bool init_dict_sqlite_schema(sqlite3* db) {
+    const char* sql = R"SQL(
+        PRAGMA synchronous = OFF;
+        PRAGMA journal_mode = MEMORY;
+        CREATE TABLE IF NOT EXISTS stardict (
+            word TEXT NOT NULL COLLATE NOCASE,
+            phonetic TEXT DEFAULT '',
+            definition TEXT DEFAULT '',
+            translation TEXT DEFAULT '',
+            pos TEXT DEFAULT '',
+            tag TEXT DEFAULT '',
+            exchange TEXT DEFAULT ''
+        );
+    )SQL";
+    char* err = nullptr;
+    int rc = sqlite3_exec(db, sql, nullptr, nullptr, &err);
+    if (err) sqlite3_free(err);
+    return rc == SQLITE_OK;
+}
+
+bool DictManager::build_from_ecdict_csv(const std::string& csv_path, const std::string& out_db, int& count_out) {
+    count_out = 0;
+    std::ifstream in(utf::to_wide(csv_path), std::ios::binary);
+    if (!in.is_open()) return false;
+
+    std::error_code ec;
+    fs::remove(utf::to_wide(out_db), ec);
+
+    sqlite3* db = nullptr;
+    if (sqlite3_open(out_db.c_str(), &db) != SQLITE_OK) return false;
+    if (!init_dict_sqlite_schema(db)) { sqlite3_close(db); return false; }
+
+    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    sqlite3_stmt* stmt = nullptr;
+    const char* ins = "INSERT INTO stardict(word, phonetic, definition, translation, pos, tag, exchange) VALUES(?,?,?,?,?,?,?);";
+    if (sqlite3_prepare_v2(db, ins, -1, &stmt, nullptr) != SQLITE_OK) {
+        sqlite3_close(db);
+        return false;
+    }
+
+    std::string line;
+    bool first = true;
+    while (std::getline(in, line)) {
+        if (first) {
+            first = false;
+            if (line.rfind("word,", 0) == 0 || line.rfind("\xEF\xBB\xBFword,", 0) == 0) continue;
+        }
+        auto cols = parse_csv_line(line);
+        if (cols.size() < 4 || cols[0].empty()) continue;
+
+        auto get = [&](size_t idx) -> std::string {
+            return idx < cols.size() ? unescape_newlines(cols[idx]) : "";
+        };
+
+        std::string word = cols[0];
+        std::string phonetic = get(1);
+        std::string def = get(2);
+        std::string trans = get(3);
+        std::string pos = get(4);
+        std::string tag = get(7);
+        std::string exch = get(10);
+
+        sqlite3_reset(stmt);
+        sqlite3_bind_text(stmt, 1, word.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 2, phonetic.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 3, def.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 4, trans.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 5, pos.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 6, tag.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 7, exch.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt) == SQLITE_DONE) ++count_out;
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_word ON stardict(word COLLATE NOCASE);", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+    return count_out > 0;
+}
+
+bool DictManager::build_from_webster_json(const std::string& json_path, const std::string& out_db, int& count_out) {
+    count_out = 0;
+    std::ifstream in(utf::to_wide(json_path), std::ios::binary);
+    if (!in.is_open()) return false;
+
+    json j;
+    try { in >> j; } catch (...) { return false; }
+    if (!j.is_object()) return false;
+
+    std::error_code ec;
+    fs::remove(utf::to_wide(out_db), ec);
+
+    sqlite3* db = nullptr;
+    if (sqlite3_open(out_db.c_str(), &db) != SQLITE_OK) return false;
+    if (!init_dict_sqlite_schema(db)) { sqlite3_close(db); return false; }
+
+    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    sqlite3_stmt* stmt = nullptr;
+    const char* ins = "INSERT INTO stardict(word, phonetic, definition, translation, pos, tag, exchange) VALUES(?, '', ?, '', '', 'en-en', '');";
+    if (sqlite3_prepare_v2(db, ins, -1, &stmt, nullptr) != SQLITE_OK) {
+        sqlite3_close(db);
+        return false;
+    }
+
+    for (auto it = j.begin(); it != j.end(); ++it) {
+        if (!it.value().is_string()) continue;
+        std::string w = it.key();
+        std::string d = it.value().get<std::string>();
+        sqlite3_reset(stmt);
+        sqlite3_bind_text(stmt, 1, w.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 2, d.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt) == SQLITE_DONE) ++count_out;
+    }
+
+    sqlite3_finalize(stmt);
+    sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_word ON stardict(word COLLATE NOCASE);", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+    return count_out > 0;
+}
+
+bool DictManager::build_builtin_cs_dict(const std::string& out_db, int& count_out) {
+    count_out = 0;
+    struct Entry { const char* w; const char* ph; const char* tr; const char* def; };
+    static const Entry items[] = {
+        {"async", "eɪˈsɪŋk", "adj. 异步的；非阻塞的", "Asynchronous execution that does not block the calling thread."},
+        {"mutex", "ˈmjuːteks", "n. 互斥锁；互斥量", "Mutual exclusion object used to synchronize shared resource access."},
+        {"thread", "θred", "n. 线程；线索", "Smallest sequence of programmed instructions managed by a scheduler."},
+        {"kernel", "ˈkɜːrnl", "n. 内核；核心", "Core component of an operating system managing hardware and memory."},
+        {"latency", "ˈleɪtənsi", "n. 延迟；潜伏期", "Time interval between stimulation and response in a system."},
+        {"throughput", "ˈθruːpʊt", "n. 吞吐量；处理能力", "Amount of data or operations processed in a given time period."},
+        {"idempotent", "ˌaɪdɛmˈpoʊtənt", "adj. 幂等的", "Operation producing the same result regardless of repeated invocations."},
+        {"heuristic", "hjʊəˈrɪstɪk", "n./adj. 启发式（算法）", "Practical problem-solving approach not guaranteed optimal but sufficient."},
+        {"polymorphism", "ˌpɒliˈmɔːfɪzəm", "n. 多态（性）", "Provision of a single interface to entities of different types."},
+        {"serialization", "ˌsɪəriəlaɪˈzeɪʃn", "n. 序列化", "Process of converting data structures into a storable or transmittable format."},
+        {"concurrency", "kənˈkʌrənsi", "n. 并发（性）", "Ability of different parts of a program to execute out-of-order or simultaneously."},
+        {"deadlock", "ˈdedlɒk", "n. 死锁", "State where two or more threads wait indefinitely for each other's resources."},
+        {"pipeline", "ˈpaɪplaɪn", "n. 流水线；管道", "Set of data processing elements connected in series."},
+        {"middleware", "ˈmɪdlweər", "n. 中间件", "Software providing services to applications beyond those of the OS."},
+        {"immutable", "ɪˈmjuːtəbl", "adj. 不可变的", "Object whose state cannot be modified after it is created."},
+        {"closure", "ˈkloʊʒər", "n. 闭包", "Function bundled together with references to its lexical environment."},
+        {"sharding", "ˈʃɑːrdɪŋ", "n. 分片；水平切分", "Database architecture pattern separating large datasets into smaller partitions."},
+        {"telemetry", "təˈlemətri", "n. 遥测；运行指标采集", "Automated collection and transmission of runtime metrics and logs."},
+        {"callback", "ˈkɔːlbæk", "n. 回调函数", "Executable code passed as an argument to be invoked at a later time."},
+        {"ephemeral", "ɪˈfemərəl", "adj. 临时的；短暂的", "Short-lived resource such as an ephemeral port or container."},
+        {"deterministic", "dɪˌtɜːrmɪˈnɪstɪk", "adj. 确定性的", "Algorithm that always produces the same output for a given input."},
+        {"abstraction", "æbˈstrækʃn", "n. 抽象（层）", "Hiding complex implementation details behind a simplified interface."},
+        {"allocator", "ˈæləkeɪtər", "n. 内存分配器", "Component responsible for managing dynamic memory allocation."},
+        {"debounce", "diːˈbaʊns", "v./n. 防抖", "Limiting the rate at which a function fires after rapid repeated events."},
+        {"throttle", "ˈθrɒtl", "v./n. 节流；限流", "Enforcing a maximum execution rate over a specified time interval."},
+        {"hydration", "haɪˈdreɪʃn", "n. 水合（前端注水激活）", "Attaching client-side event listeners to server-rendered HTML."},
+        {"sandbox", "ˈsændbɒks", "n. 沙箱；隔离环境", "Security mechanism separating running programs from host resources."},
+        {"payload", "ˈpeɪloʊd", "n. 有效载荷；请求体", "Actual transmitted data excluding protocol headers or metadata."},
+        {"regression", "rɪˈɡreʃn", "n. 回归（缺陷）；回归分析", "Bug that causes a previously working feature to stop functioning."},
+        {"refactoring", "riːˈfæktərɪŋ", "n. 代码重构", "Restructuring existing code without changing its external behavior."}
+    };
+
+    std::error_code ec;
+    fs::remove(utf::to_wide(out_db), ec);
+
+    sqlite3* db = nullptr;
+    if (sqlite3_open(out_db.c_str(), &db) != SQLITE_OK) return false;
+    if (!init_dict_sqlite_schema(db)) { sqlite3_close(db); return false; }
+
+    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    sqlite3_stmt* stmt = nullptr;
+    const char* ins = "INSERT INTO stardict(word, phonetic, definition, translation, pos, tag, exchange) VALUES(?,?,?,?, '', 'cs tech', '');";
+    if (sqlite3_prepare_v2(db, ins, -1, &stmt, nullptr) != SQLITE_OK) { sqlite3_close(db); return false; }
+
+    for (const auto& e : items) {
+        sqlite3_reset(stmt);
+        sqlite3_bind_text(stmt, 1, e.w, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 2, e.ph, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 3, e.def, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 4, e.tr, -1, SQLITE_STATIC);
+        if (sqlite3_step(stmt) == SQLITE_DONE) ++count_out;
+    }
+    sqlite3_finalize(stmt);
+    sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_word ON stardict(word COLLATE NOCASE);", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+    return count_out > 0;
+}
+
+static bool parse_url(const std::string& url, std::wstring& host, std::wstring& path, INTERNET_PORT& port, bool& is_https) {
+    std::wstring wurl = utf::to_wide(url);
+    URL_COMPONENTS uc{};
+    uc.dwStructSize = sizeof(uc);
+    wchar_t host_buf[256] = {};
+    wchar_t path_buf[2048] = {};
+    uc.lpszHostName = host_buf;
+    uc.dwHostNameLength = 256;
+    uc.lpszUrlPath = path_buf;
+    uc.dwUrlPathLength = 2048;
+
+    if (!WinHttpCrackUrl(wurl.c_str(), static_cast<DWORD>(wurl.size()), 0, &uc)) return false;
+    host.assign(uc.lpszHostName, uc.dwHostNameLength);
+    path.assign(uc.lpszUrlPath, uc.dwUrlPathLength);
+    port = uc.nPort;
+    is_https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+    return true;
+}
+
+bool DictManager::http_download_file(const std::string& url, const std::string& dest_path,
+                                     std::function<void(int)> on_progress, std::string& err_out) {
+    std::wstring host, path;
+    INTERNET_PORT port = 443;
+    bool is_https = true;
+    if (!parse_url(url, host, path, port, is_https)) {
+        err_out = "无效的下载地址";
+        return false;
+    }
+
+    HINTERNET hSession = WinHttpOpen(L"WinkUp/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) { err_out = "无法初始化网络会话"; return false; }
+
+    DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(hSession, WINHTTP_OPTION_REDIRECT_POLICY, &redirect_policy, sizeof(redirect_policy));
+
+    HINTERNET hConnect = WinHttpConnect(hSession, host.c_str(), port, 0);
+    if (!hConnect) { WinHttpCloseHandle(hSession); err_out = "连接服务器失败"; return false; }
+
+    DWORD flags = is_https ? WINHTTP_FLAG_SECURE : 0;
+    HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", path.c_str(), nullptr,
+                                        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (!hReq) {
+        WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+        err_out = "创建请求失败";
+        return false;
+    }
+
+    bool ok = false;
+    if (WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(hReq, nullptr)) {
+
+        DWORD status_code = 0;
+        DWORD sz = sizeof(status_code);
+        WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &sz, WINHTTP_NO_HEADER_INDEX);
+
+        if (status_code >= 200 && status_code < 300) {
+            uint64_t total_len = 0;
+            wchar_t len_buf[64] = {};
+            DWORD len_sz = sizeof(len_buf);
+            if (WinHttpQueryHeaders(hReq, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX,
+                                    len_buf, &len_sz, WINHTTP_NO_HEADER_INDEX)) {
+                total_len = _wcstoui64(len_buf, nullptr, 10);
+            }
+
+            std::ofstream out(utf::to_wide(dest_path), std::ios::binary);
+            if (out.is_open()) {
+                uint64_t downloaded = 0;
+                int last_pct = -1;
+                char buf[32768];
+                DWORD avail = 0;
+                ok = true;
+                while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                    DWORD to_read = avail > sizeof(buf) ? sizeof(buf) : avail;
+                    DWORD read = 0;
+                    if (!WinHttpReadData(hReq, buf, to_read, &read) || read == 0) break;
+                    out.write(buf, read);
+                    downloaded += read;
+                    if (total_len > 0 && on_progress) {
+                        int pct = static_cast<int>((downloaded * 85) / total_len);
+                        if (pct != last_pct) {
+                            last_pct = pct;
+                            on_progress(pct);
+                        }
+                    }
+                }
+                out.close();
+            } else {
+                err_out = "无法写入本地临时文件";
+            }
+        } else {
+            err_out = "HTTP 状态码: " + std::to_string(status_code);
+        }
+    } else {
+        err_out = "网络请求失败，请检查网络连接或代理";
+    }
+
+    WinHttpCloseHandle(hReq);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return ok;
+}
+
+bool DictManager::http_request(const std::string& method, const std::string& url,
+                               const std::string& body, const std::vector<std::wstring>& headers,
+                               std::string& resp_out) {
+    std::wstring host, path;
+    INTERNET_PORT port = 443;
+    bool is_https = true;
+    if (!parse_url(url, host, path, port, is_https)) return false;
+
+    HINTERNET hSession = WinHttpOpen(L"WinkUp/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!hSession) return false;
+    // Tight timeouts: online helpers must never stall a lookup for many seconds
+    WinHttpSetTimeouts(hSession, 1200, 1500, 1500, 4000);
+
+    HINTERNET hConnect = WinHttpConnect(hSession, host.c_str(), port, 0);
+    if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
+
+    DWORD flags = is_https ? WINHTTP_FLAG_SECURE : 0;
+    std::wstring wmethod = utf::to_wide(method);
+    HINTERNET hReq = WinHttpOpenRequest(hConnect, wmethod.c_str(), path.c_str(), nullptr,
+                                        WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+    if (!hReq) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false; }
+
+    for (const auto& h : headers) {
+        WinHttpAddRequestHeaders(hReq, h.c_str(), static_cast<DWORD>(h.size()), WINHTTP_ADDREQ_FLAG_ADD);
+    }
+
+    BOOL sent = WinHttpSendRequest(
+        hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+        body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
+        static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0);
+
+    bool ok = false;
+    if (sent && WinHttpReceiveResponse(hReq, nullptr)) {
+        DWORD status_code = 0, sz = sizeof(status_code);
+        WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                            WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &sz, WINHTTP_NO_HEADER_INDEX);
+        if (status_code >= 200 && status_code < 300) {
+            resp_out.clear();
+            char buf[8192];
+            DWORD avail = 0;
+            while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                DWORD to_read = avail > sizeof(buf) ? sizeof(buf) : avail;
+                DWORD read = 0;
+                if (!WinHttpReadData(hReq, buf, to_read, &read) || read == 0) break;
+                resp_out.append(buf, read);
+            }
+            ok = true;
+        }
+    }
+
+    WinHttpCloseHandle(hReq);
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return ok;
+}
+
+bool DictManager::start_download(const std::string& dict_id, ProgressCallback cb) {
+    DictCatalogItem target;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        bool found = false;
+        for (auto& item : catalog_) {
+            if (item.id == dict_id) {
+                if (item.downloading) return false;
+                item.downloading = true;
+                item.download_progress = 1;
+                item.status_text = "准备下载...";
+                target = item;
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+
+    std::thread([this, target, cb]() {
+        auto update_state = [&](int pct, const std::string& st, bool done, bool ok) {
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                for (auto& item : catalog_) {
+                    if (item.id == target.id) {
+                        item.download_progress = pct;
+                        item.status_text = st;
+                        if (done) item.downloading = false;
+                        break;
+                    }
+                }
+            }
+            if (cb) cb(target.id, pct, st, done, ok);
+        };
+
+        fs::path dict_dir = utf::data_dir() / L"dicts";
+        std::string out_db = utf::to_utf8((dict_dir / utf::to_wide(target.id + ".sqlite")).wstring());
+        int count = 0;
+        bool ok = false;
+        std::string err;
+
+        if (target.format == "builtin_cs") {
+            update_state(40, "正在构建词库索引...", false, false);
+            ok = build_builtin_cs_dict(out_db, count);
+            if (!ok) err = "构建内置词库失败";
+        } else {
+            std::string tmp_file = utf::to_utf8((dict_dir / utf::to_wide(target.id + ".tmp")).wstring());
+            update_state(5, "正在下载...", false, false);
+            if (http_download_file(target.download_url, tmp_file, [&](int pct) {
+                update_state(pct, "正在下载 " + std::to_string(pct) + "%", false, false);
+            }, err)) {
+                update_state(88, "正在建立 SQLite 索引...", false, false);
+                if (target.format == "ecdict_csv") {
+                    ok = build_from_ecdict_csv(tmp_file, out_db, count);
+                    if (!ok) err = "解析 CSV 词典失败";
+                } else if (target.format == "webster_json") {
+                    ok = build_from_webster_json(tmp_file, out_db, count);
+                    if (!ok) err = "解析 JSON 词典失败";
+                } else if (target.format == "ecdict_sqlite_zip") {
+                    // Extract zip using Windows built-in tar.exe
+                    fs::path ext_dir = dict_dir / L"tmp_extract";
+                    std::error_code ec;
+                    fs::remove_all(ext_dir, ec);
+                    fs::create_directories(ext_dir, ec);
+                    std::wstring cmd = L"tar -xf \"" + utf::to_wide(tmp_file) + L"\" -C \"" + ext_dir.wstring() + L"\"";
+                    STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+                    PROCESS_INFORMATION pi{};
+                    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                        WaitForSingleObject(pi.hProcess, 60000);
+                        CloseHandle(pi.hProcess);
+                        CloseHandle(pi.hThread);
+                    }
+                    // Find .db or .sqlite inside ext_dir
+                    for (const auto& entry : fs::recursive_directory_iterator(ext_dir)) {
+                        auto ext = utf::to_lower(utf::to_utf8(entry.path().extension().wstring()));
+                        if (ext == ".db" || ext == ".sqlite") {
+                            fs::copy_file(entry.path(), utf::to_wide(out_db), fs::copy_options::overwrite_existing, ec);
+                            if (!ec) {
+                                // Count rows
+                                sqlite3* db = nullptr;
+                                if (sqlite3_open(out_db.c_str(), &db) == SQLITE_OK) {
+                                    sqlite3_stmt* s = nullptr;
+                                    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM stardict;", -1, &s, nullptr) == SQLITE_OK) {
+                                        if (sqlite3_step(s) == SQLITE_ROW) count = sqlite3_column_int(s, 0);
+                                        sqlite3_finalize(s);
+                                    }
+                                    sqlite3_close(db);
+                                }
+                                ok = (count > 0);
+                            }
+                            break;
+                        }
+                    }
+                    fs::remove_all(ext_dir, ec);
+                    if (!ok) err = "解压 SQLite 词典失败";
+                }
+                std::error_code ec;
+                fs::remove(utf::to_wide(tmp_file), ec);
+            }
+        }
+
+        if (ok) {
+            Storage::InstalledDictMeta meta;
+            meta.id = target.id;
+            meta.name = target.name;
+            meta.lang_pair = target.lang_pair;
+            meta.file_path = out_db;
+            meta.entry_count = count;
+            meta.enabled = true;
+            meta.priority = target.priority;
+            storage_.upsert_installed_dict(meta);
+            clear_cache();
+            update_state(100, "已安装 (" + std::to_string(count) + " 词)", true, true);
+        } else {
+            update_state(0, "失败: " + err, true, false);
+        }
+    }).detach();
+
+    return true;
+}
+
+bool DictManager::import_local_file(const std::string& file_path, const std::string& display_name, std::string& err_out) {
+    fs::path src = utf::to_wide(file_path);
+    if (!fs::exists(src)) { err_out = "文件不存在"; return false; }
+
+    std::string ext = utf::to_lower(utf::to_utf8(src.extension().wstring()));
+    std::string id = "local-" + std::to_string(utf::now_unix());
+    std::string name = display_name.empty() ? utf::to_utf8(src.stem().wstring()) : display_name;
+    fs::path dest = utf::data_dir() / L"dicts" / utf::to_wide(id + ".sqlite");
+    std::string out_db = utf::to_utf8(dest.wstring());
+
+    int count = 0;
+    bool ok = false;
+    if (ext == ".csv") {
+        ok = build_from_ecdict_csv(file_path, out_db, count);
+    } else if (ext == ".json") {
+        ok = build_from_webster_json(file_path, out_db, count);
+    } else if (ext == ".sqlite" || ext == ".db") {
+        std::error_code ec;
+        fs::copy_file(src, dest, fs::copy_options::overwrite_existing, ec);
+        if (!ec) {
+            sqlite3* db = nullptr;
+            if (sqlite3_open(out_db.c_str(), &db) == SQLITE_OK) {
+                sqlite3_stmt* s = nullptr;
+                if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM stardict;", -1, &s, nullptr) == SQLITE_OK) {
+                    if (sqlite3_step(s) == SQLITE_ROW) count = sqlite3_column_int(s, 0);
+                    sqlite3_finalize(s);
+                }
+                sqlite3_close(db);
+            }
+            ok = (count > 0);
+        }
+    } else {
+        err_out = "仅支持 .csv / .json / .sqlite / .db 格式";
+        return false;
+    }
+
+    if (!ok) { err_out = "导入失败：词典格式不兼容或无有效词条"; return false; }
+
+    Storage::InstalledDictMeta meta;
+    meta.id = id;
+    meta.name = name;
+    meta.lang_pair = "LOCAL";
+    meta.file_path = out_db;
+    meta.entry_count = count;
+    meta.enabled = true;
+    meta.priority = 50;
+    storage_.upsert_installed_dict(meta);
+    clear_cache();
+    return true;
+}
+
+static std::vector<std::string> generate_lemma_candidates(const std::string& w) {
+    std::vector<std::string> cands;
+    std::string lw = utf::to_lower(w);
+    cands.push_back(lw);
+    auto ends_with = [&](const std::string& suf) {
+        return lw.size() > suf.size() + 2 && lw.compare(lw.size() - suf.size(), suf.size(), suf) == 0;
+    };
+    if (ends_with("ies")) cands.push_back(lw.substr(0, lw.size() - 3) + "y");
+    if (ends_with("es"))  cands.push_back(lw.substr(0, lw.size() - 2));
+    if (ends_with("s"))   cands.push_back(lw.substr(0, lw.size() - 1));
+    if (ends_with("ied")) cands.push_back(lw.substr(0, lw.size() - 3) + "y");
+    if (ends_with("ed")) {
+        cands.push_back(lw.substr(0, lw.size() - 2));
+        cands.push_back(lw.substr(0, lw.size() - 1));
+    }
+    if (ends_with("ing")) {
+        std::string base = lw.substr(0, lw.size() - 3);
+        cands.push_back(base);
+        cands.push_back(base + "e");
+        if (base.size() >= 2 && base[base.size() - 1] == base[base.size() - 2]) {
+            cands.push_back(base.substr(0, base.size() - 1));
+        }
+    }
+    return cands;
+}
+
+bool DictManager::query_single_sqlite(const Storage::InstalledDictMeta& meta, const std::string& word, DictEntryResult& out) {
+    sqlite3* db = nullptr;
+    if (sqlite3_open_v2(meta.file_path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+        return false;
+    }
+
+    auto candidates = generate_lemma_candidates(word);
+    bool found = false;
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "SELECT word, phonetic, definition, translation, pos, tag, exchange FROM stardict WHERE word = ? COLLATE NOCASE LIMIT 1;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+        for (const auto& cand : candidates) {
+            sqlite3_reset(stmt);
+            sqlite3_bind_text(stmt, 1, cand.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(stmt) == SQLITE_ROW) {
+                auto col = [&](int idx) -> std::string {
+                    const char* t = reinterpret_cast<const char*>(sqlite3_column_text(stmt, idx));
+                    return t ? t : "";
+                };
+                out.dict_id = meta.id;
+                out.dict_name = meta.name;
+                out.word = col(0);
+                out.phonetic = col(1);
+                out.definition = col(2);
+                out.translation = col(3);
+                out.pos = col(4);
+                out.tag = col(5);
+                out.exchange = col(6);
+                out.is_online = false;
+                found = true;
+                break;
+            }
+        }
+        sqlite3_finalize(stmt);
+    }
+    sqlite3_close(db);
+    return found;
+}
+
+std::vector<DictEntryResult> DictManager::query_local_dicts(const std::string& word) {
+    std::vector<DictEntryResult> results;
+    auto dicts = storage_.list_installed_dicts();
+    for (const auto& d : dicts) {
+        if (!d.enabled) continue;
+        DictEntryResult r;
+        if (query_single_sqlite(d, word, r)) {
+            results.push_back(std::move(r));
+        }
+    }
+    return results;
+}
+
+std::vector<ExampleSentence> DictManager::fetch_bilingual_examples(const std::string& word) {
+    std::vector<ExampleSentence> out;
+    std::string url = "https://dict.youdao.com/jsonapi?q=" + utf::url_encode(word)
+        + "&dicts=%7B%22count%22:1,%22dicts%22:[[%22blng_sents_part%22]]%7D";
+    std::string resp;
+    if (!http_request("GET", url, "", {}, resp)) return out;
+    try {
+        auto j = json::parse(resp);
+        if (j.contains("blng_sents_part") && j["blng_sents_part"].contains("sentence-pair")) {
+            for (const auto& sp : j["blng_sents_part"]["sentence-pair"]) {
+                ExampleSentence ex;
+                ex.en = sp.value("sentence", "");
+                ex.zh = sp.value("sentence-translation", "");
+                if (!ex.en.empty()) {
+                    out.push_back(std::move(ex));
+                    if (out.size() >= 3) break;
+                }
+            }
+        }
+    } catch (...) {}
+    return out;
+}
+
+DictEntryResult DictManager::query_online(const std::string& text, const AppConfig& cfg) {
+    DictEntryResult r;
+    r.word = text;
+    r.is_online = true;
+
+    // 1. OpenAI-compatible engines (OpenAI + Mainland China providers: DeepSeek, Qwen, Zhipu, SiliconFlow)
+    auto is_openai_compat = [](const std::string& eng) {
+        return eng == "openai" || eng == "deepseek" || eng == "qwen" || eng == "zhipu" || eng == "siliconflow";
+    };
+    if (is_openai_compat(cfg.online_engine) && !cfg.api_key.empty()) {
+        std::string endpoint = cfg.api_endpoint;
+        std::string model = cfg.api_model;
+        if (cfg.online_engine == "deepseek") {
+            if (endpoint.empty()) endpoint = "https://api.deepseek.com/chat/completions";
+            if (model.empty()) model = "deepseek-chat";
+            r.dict_name = "DeepSeek (" + model + ")";
+        } else if (cfg.online_engine == "qwen") {
+            if (endpoint.empty()) endpoint = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
+            if (model.empty()) model = "qwen-turbo";
+            r.dict_name = "通义千问 (" + model + ")";
+        } else if (cfg.online_engine == "zhipu") {
+            if (endpoint.empty()) endpoint = "https://open.bigmodel.cn/api/paas/v4/chat/completions";
+            if (model.empty()) model = "glm-4-flash";
+            r.dict_name = "智谱 GLM (" + model + ")";
+        } else if (cfg.online_engine == "siliconflow") {
+            if (endpoint.empty()) endpoint = "https://api.siliconflow.cn/v1/chat/completions";
+            if (model.empty()) model = "Qwen/Qwen2.5-7B-Instruct";
+            r.dict_name = "硅基流动 (" + model + ")";
+        } else {
+            if (endpoint.empty()) endpoint = "https://api.openai.com/v1/chat/completions";
+            if (model.empty()) model = "gpt-4o-mini";
+            r.dict_name = "AI 翻译 (" + model + ")";
+        }
+        r.dict_id = "online-" + cfg.online_engine;
+        json payload = {
+            {"model", model},
+            {"temperature", 0.2},
+            {"messages", {
+                {{"role", "system"}, {"content", "You are a concise dictionary & translator. Translate the user's text into natural Simplified Chinese (or English if input is Chinese). If it is a single English word, give IPA phonetic on the first line and concise part-of-speech definitions below. No extra chatter."}},
+                {{"role", "user"}, {"content", text}}
+            }}
+        };
+        std::string resp;
+        std::vector<std::wstring> hdrs = {
+            L"Content-Type: application/json",
+            L"Authorization: Bearer " + utf::to_wide(cfg.api_key)
+        };
+        if (http_request("POST", endpoint, payload.dump(), hdrs, resp)) {
+            try {
+                auto j = json::parse(resp);
+                r.translation = j["choices"][0]["message"]["content"].get<std::string>();
+            } catch (...) {}
+        }
+        return r;
+    }
+
+    // 2. Mainland China direct free engine: MyMemory (also aliased as "bing" for existing configs)
+    auto query_mymemory = [&](const std::string& input) -> std::string {
+        // MyMemory free API accepts up to ~500 bytes per GET request; chunk long paragraphs by sentence
+        std::string langpair = is_mostly_cjk(input) ? "zh-CN|en" : "en|zh-CN";
+        std::vector<std::string> chunks;
+        if (input.size() <= 420) {
+            chunks.push_back(input);
+        } else {
+            size_t pos = 0;
+            while (pos < input.size()) {
+                size_t len = std::min<size_t>(400, input.size() - pos);
+                if (pos + len < input.size()) {
+                    size_t cut = input.find_last_of(".!?;。\n", pos + len);
+                    if (cut != std::string::npos && cut > pos + 60) {
+                        len = cut - pos + 1;
+                    }
+                }
+                std::string part = utf::trim(input.substr(pos, len));
+                if (!part.empty()) chunks.push_back(std::move(part));
+                pos += len;
+            }
+        }
+        std::string combined;
+        for (const auto& chunk : chunks) {
+            std::string url = "https://api.mymemory.translated.net/get?q=" + utf::url_encode(chunk)
+                + "&langpair=" + utf::url_encode(langpair);
+            std::string resp;
+            if (http_request("GET", url, "", {}, resp)) {
+                try {
+                    auto j = json::parse(resp);
+                    if (j.contains("responseData") && j["responseData"].contains("translatedText") &&
+                        j["responseData"]["translatedText"].is_string()) {
+                        std::string seg = utf::trim(j["responseData"]["translatedText"].get<std::string>());
+                        if (!seg.empty()) {
+                            if (!combined.empty()) combined += " ";
+                            combined += seg;
+                        }
+                    }
+                } catch (...) {}
+            }
+        }
+        return combined;
+    };
+
+    if (cfg.online_engine == "bing" || cfg.online_engine == "mymemory") {
+        r.dict_id = "online-cn-direct";
+        r.dict_name = "国内直连翻译";
+        r.translation = query_mymemory(text);
+        if (!r.translation.empty()) return r;
+        // Fallback to Google GTX below if MyMemory fails
+    }
+
+    // 3. Mainland China direct free engine: Youdao Dict (words/phrases) + MyMemory/Google fallback (long sentences)
+    if (cfg.online_engine == "youdao_free") {
+        r.dict_id = "online-youdao";
+        r.dict_name = "有道翻译";
+        std::string url = "https://dict.youdao.com/jsonapi?q=" + utf::url_encode(text);
+        std::string resp;
+        if (http_request("GET", url, "", {}, resp)) {
+            try {
+                auto j = json::parse(resp);
+                if (j.contains("fanyi") && j["fanyi"].contains("tran") && j["fanyi"]["tran"].is_string()) {
+                    r.translation = j["fanyi"]["tran"].get<std::string>();
+                } else if (j.contains("ec") && j["ec"].contains("word") && j["ec"]["word"].is_array() && !j["ec"]["word"].empty()) {
+                    const auto& w = j["ec"]["word"][0];
+                    if (w.contains("usphone") && w["usphone"].is_string()) r.phonetic = w["usphone"].get<std::string>();
+                    else if (w.contains("ukphone") && w["ukphone"].is_string()) r.phonetic = w["ukphone"].get<std::string>();
+                    std::ostringstream oss;
+                    if (w.contains("trs") && w["trs"].is_array()) {
+                        for (const auto& tr : w["trs"]) {
+                            if (tr.contains("tr") && tr["tr"].is_array() && !tr["tr"].empty()) {
+                                const auto& l = tr["tr"][0]["l"]["i"];
+                                if (l.is_array() && !l.empty() && l[0].is_string()) {
+                                    oss << l[0].get<std::string>() << "\n";
+                                }
+                            }
+                        }
+                    }
+                    r.translation = utf::trim(oss.str());
+                } else if (j.contains("web_trans") && j["web_trans"].contains("web-translation") &&
+                           j["web_trans"]["web-translation"].is_array() && !j["web_trans"]["web-translation"].empty()) {
+                    const auto& wt = j["web_trans"]["web-translation"][0];
+                    if (wt.contains("trans") && wt["trans"].is_array() && !wt["trans"].empty()) {
+                        r.translation = wt["trans"][0].value("value", "");
+                    }
+                }
+            } catch (...) {}
+        }
+        if (!r.translation.empty()) return r;
+        // Long sentence not covered by Youdao dict endpoint -> fall back to MyMemory / Google GTX
+        r.translation = query_mymemory(text);
+        if (!r.translation.empty()) return r;
+    }
+
+    if (cfg.online_engine == "deepl" && !cfg.api_key.empty()) {
+        r.dict_id = "online-deepl";
+        r.dict_name = "DeepL 翻译";
+        std::string url = cfg.api_endpoint.find("deepl") != std::string::npos
+            ? cfg.api_endpoint : "https://api-free.deepl.com/v2/translate";
+        json payload = {
+            {"text", {text}},
+            {"target_lang", "ZH"}
+        };
+        std::string resp;
+        std::vector<std::wstring> hdrs = {
+            L"Content-Type: application/json",
+            L"Authorization: DeepL-Auth-Key " + utf::to_wide(cfg.api_key)
+        };
+        if (http_request("POST", url, payload.dump(), hdrs, resp)) {
+            try {
+                auto j = json::parse(resp);
+                r.translation = j["translations"][0]["text"].get<std::string>();
+            } catch (...) {}
+        }
+        return r;
+    }
+
+    // Default: Free Google Translate GTX endpoint
+    r.dict_id = "online-google";
+    r.dict_name = "在线翻译";
+    std::string tl = cfg.target_lang.empty() ? "zh-CN" : cfg.target_lang;
+    // Translating Chinese into Chinese is pointless; fail fast instead of waiting on the network
+    if (tl.rfind("zh", 0) == 0 && is_mostly_cjk(text)) return r;
+    std::string url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl="
+        + utf::url_encode(tl) + "&dt=t&dt=bd&q=" + utf::url_encode(text);
+
+    uint64_t now_tick = GetTickCount64();
+    if (now_tick < g_online_down_until.load()) return r;
+
+    std::string resp;
+    bool req_ok = http_request("GET", url, "", {}, resp);
+    if (!req_ok) {
+        g_online_down_until.store(now_tick + 30000);
+        return r;
+    }
+    g_online_down_until.store(0);
+    if (req_ok) {
+        try {
+            auto j = json::parse(resp);
+            std::string translated;
+            if (j.is_array() && !j.empty() && j[0].is_array()) {
+                for (const auto& seg : j[0]) {
+                    if (seg.is_array() && !seg.empty() && seg[0].is_string()) {
+                        translated += seg[0].get<std::string>();
+                    }
+                }
+            }
+            // Also append brief dictionary POS entries if available (j[1])
+            if (j.size() > 1 && j[1].is_array() && !j[1].empty()) {
+                std::ostringstream oss;
+                if (!translated.empty()) oss << translated << "\n";
+                for (const auto& pos_block : j[1]) {
+                    if (pos_block.is_array() && pos_block.size() >= 2 && pos_block[0].is_string() && pos_block[1].is_array()) {
+                        oss << pos_block[0].get<std::string>() << ". ";
+                        int c = 0;
+                        for (const auto& w : pos_block[1]) {
+                            if (w.is_string()) {
+                                if (c > 0) oss << "；";
+                                oss << w.get<std::string>();
+                                if (++c >= 4) break;
+                            }
+                        }
+                        oss << "\n";
+                    }
+                }
+                r.translation = utf::trim(oss.str());
+            } else {
+                r.translation = utf::trim(translated);
+            }
+        } catch (...) {}
+    }
+    return r;
+}
+
+std::string DictManager::make_cache_key(const std::string& query, const AppConfig& cfg) {
+    return utf::to_lower(query) + "|" + cfg.online_engine + "|" + cfg.target_lang
+        + "|" + cfg.preferred_source + "|" + (cfg.online_fallback ? "1" : "0");
+}
+
+void DictManager::cache_put(const std::string& key, const std::vector<DictEntryResult>& entries) {
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = lru_map_.find(key);
+    if (it != lru_map_.end()) {
+        it->second->entries = entries;
+        lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
+        return;
+    }
+    if (lru_list_.size() >= MAX_CACHE) {
+        lru_map_.erase(lru_list_.back().key);
+        lru_list_.pop_back();
+    }
+    lru_list_.push_front({key, entries});
+    lru_map_[key] = lru_list_.begin();
+}
+
+static void apply_preferred_order(std::vector<DictEntryResult>& entries, const AppConfig& cfg) {
+    if (entries.empty() || cfg.preferred_source.empty() || cfg.preferred_source == "auto") return;
+    const std::string& pref = cfg.preferred_source;
+    auto is_preferred = [&](const DictEntryResult& e) {
+        if (pref == "online") return e.is_online || e.dict_id.rfind("online", 0) == 0;
+        return e.dict_id == pref;
+    };
+    std::stable_partition(entries.begin(), entries.end(), is_preferred);
+}
+
+static int64_t record_history_for(Storage& storage, const LookupResponse& resp, const AppConfig& cfg) {
+    if (cfg.incognito_mode || resp.entries.empty()) return 0;
+    HistoryItem h;
+    h.query = resp.query;
+    h.is_word = resp.is_word;
+    h.source_dict = resp.entries[0].dict_name;
+    h.summary = !resp.entries[0].translation.empty()
+        ? resp.entries[0].translation : resp.entries[0].definition;
+    if (h.summary.size() > 180) h.summary = h.summary.substr(0, 180) + "...";
+    h.created_at = utf::now_unix();
+    return storage.add_history(h);
+}
+
+LookupResponse DictManager::lookup(const std::string& raw_query, const AppConfig& cfg, bool record_history,
+                                   bool* out_pending_online) {
+    if (out_pending_online) *out_pending_online = false;
+    LookupResponse resp;
+    resp.query = utf::normalize_pdf_text(raw_query);
+    if (resp.query.empty()) {
+        resp.error = "未检测到选中文本";
+        return resp;
+    }
+
+    // Strip surrounding punctuation for clean single-word lookup (e.g. "update," -> "update")
+    std::string cleaned = resp.query;
+    while (!cleaned.empty() && std::ispunct(static_cast<unsigned char>(cleaned.front()))) cleaned.erase(cleaned.begin());
+    while (!cleaned.empty() && std::ispunct(static_cast<unsigned char>(cleaned.back()))) cleaned.pop_back();
+    if (!cleaned.empty() && utf::is_single_word(cleaned)) {
+        resp.query = cleaned;
+        resp.is_word = true;
+    } else {
+        resp.is_word = false;
+    }
+    resp.incognito = cfg.incognito_mode;
+    resp.in_vocab = storage_.is_in_vocab(resp.query);
+
+    // 1. Check LRU cache
+    const std::string cache_key = make_cache_key(resp.query, cfg);
+    bool cache_hit = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        auto it = lru_map_.find(cache_key);
+        if (it != lru_map_.end()) {
+            lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
+            resp.entries = it->second->entries;
+            cache_hit = true;
+        }
+    }
+
+    // 2. Local dicts first; online work is either deferred (popup path) or done synchronously.
+    if (!cache_hit) {
+        if (resp.is_word) {
+            resp.entries = query_local_dicts(resp.query);
+        }
+        const bool prefer_online = (cfg.preferred_source == "online");
+        const bool need_online_translate = cfg.online_fallback && (resp.entries.empty() || !resp.is_word || prefer_online);
+        bool has_online = false;
+        for (const auto& e : resp.entries) {
+            if (e.is_online) { has_online = true; break; }
+        }
+        bool has_examples = false;
+        for (const auto& e : resp.entries) {
+            if (!e.examples.empty()) { has_examples = true; break; }
+        }
+        const bool need_examples = resp.is_word && !resp.entries.empty() && cfg.online_fallback && !has_examples;
+        const bool wants_online = (need_online_translate && !has_online) || need_examples;
+
+        if (out_pending_online && wants_online) {
+            // Defer all network work so the popup can appear immediately with the local result
+            // (or a loading state for pure sentences) and update in place once online data arrives.
+            *out_pending_online = true;
+            resp.pending_online = true;
+            if (record_history && !resp.entries.empty()) {
+                resp.history_id = record_history_for(storage_, resp, cfg);
+            }
+            return resp;
+        }
+
+        if (need_online_translate && !has_online) {
+            auto online = query_online(resp.query, cfg);
+            if (!online.translation.empty() || !online.definition.empty()) {
+                if (prefer_online) {
+                    resp.entries.insert(resp.entries.begin(), std::move(online));
+                } else {
+                    resp.entries.push_back(std::move(online));
+                }
+            }
+        }
+        apply_preferred_order(resp.entries, cfg);
+        if (need_examples) {
+            auto exs = fetch_bilingual_examples(resp.query);
+            if (!exs.empty()) {
+                for (auto& e : resp.entries) {
+                    if (e.examples.empty()) e.examples = exs;
+                }
+            }
+        }
+        if (!resp.entries.empty()) cache_put(cache_key, resp.entries);
+    }
+
+    if (resp.entries.empty()) {
+        resp.error = "未找到释义（请在控制台下载本地词典或开启在线翻译）";
+    } else if (record_history && !cfg.incognito_mode) {
+        resp.history_id = record_history_for(storage_, resp, cfg);
+    }
+    return resp;
+}
+
+LookupResponse DictManager::complete_online_lookup(const LookupResponse& partial, const AppConfig& cfg,
+                                                   bool record_history) {
+    LookupResponse full = partial;
+    full.pending_online = false;
+
+    const std::string cache_key = make_cache_key(full.query, cfg);
+    bool cache_hit = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        auto it = lru_map_.find(cache_key);
+        if (it != lru_map_.end()) {
+            lru_list_.splice(lru_list_.begin(), lru_list_, it->second);
+            full.entries = it->second->entries;
+            cache_hit = true;
+        }
+    }
+
+    if (!cache_hit) {
+        const bool prefer_online = (cfg.preferred_source == "online");
+        const bool want_translate = cfg.online_fallback && (full.entries.empty() || !full.is_word || prefer_online);
+        bool has_online = false;
+        for (const auto& e : full.entries) {
+            if (e.is_online) { has_online = true; break; }
+        }
+        if (want_translate && !has_online) {
+            auto online = query_online(full.query, cfg);
+            if (!online.translation.empty() || !online.definition.empty()) {
+                if (prefer_online) full.entries.insert(full.entries.begin(), std::move(online));
+                else full.entries.push_back(std::move(online));
+            }
+        }
+        apply_preferred_order(full.entries, cfg);
+
+        bool has_examples = false;
+        for (const auto& e : full.entries) {
+            if (!e.examples.empty()) { has_examples = true; break; }
+        }
+        if (full.is_word && !full.entries.empty() && cfg.online_fallback && !has_examples) {
+            auto exs = fetch_bilingual_examples(full.query);
+            if (!exs.empty()) {
+                for (auto& e : full.entries) {
+                    if (e.examples.empty()) e.examples = exs;
+                }
+            }
+        }
+        if (!full.entries.empty()) cache_put(cache_key, full.entries);
+    }
+
+    if (full.entries.empty()) {
+        full.error = "未找到释义（请在控制台下载本地词典或开启在线翻译）";
+    } else {
+        full.error.clear();
+        if (record_history && full.history_id == 0 && !cfg.incognito_mode) {
+            full.history_id = record_history_for(storage_, full, cfg);
+        }
+    }
+    return full;
+}

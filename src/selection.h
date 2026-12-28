@@ -1,0 +1,24 @@
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <string>
+#include <vector>
+
+namespace selection {
+
+// Returns process name (e.g. "chrome.exe") of the foreground window
+std::string get_foreground_process_name();
+
+// Checks whether the foreground app is in the user's blacklist
+bool is_foreground_blacklisted(const std::vector<std::string>& blacklist);
+
+// Extracts selected text (or word under cursor via UIA if no selection)
+// Uses UI Automation first (zero clipboard touch), falls back to safe Ctrl+C with restore.
+std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor = true);
+
+// Pre-initializes UI Automation on a background thread so the first lookup doesn't pay cold-start cost.
+void warm_up();
+
+} // namespace selection

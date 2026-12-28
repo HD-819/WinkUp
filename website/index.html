@@ -1,0 +1,1976 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WinkUp — Windows 全局划词翻译工具</title>
+  <link rel="icon" href="assets/winkup-icon.png">
+  <style>
+    :root {
+      --bg: #f3f7fc;
+      --surface: #ffffff;
+      --surface-tint: #eaf2fb;
+      --surface-deep: #e2ecf8;
+      --border: #c9dcef;
+      --border-soft: #dce8f6;
+      --border-strong: #80a9dd;
+      --text: #121e2e;
+      --text-muted: #4a5f7a;
+      --blue: #1a5bc4;
+      --blue-hover: #14489e;
+      --blue-soft: #e6f0fd;
+      --blue-line: #3b82f6;
+      --radius: 4px;
+      --radius-sm: 2px;
+      --font-sans: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+      --shadow-sm: 0 1px 3px rgba(20, 56, 112, 0.05);
+      --shadow-hover: 0 12px 28px rgba(26, 91, 196, 0.12), 0 2px 6px rgba(20, 56, 112, 0.06);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: 68px;
+    }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(900px 420px at 82% -6%, rgba(59, 130, 246, 0.11), transparent 70%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    /* Top scroll progress bar */
+    .scroll-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 2px;
+      width: 0%;
+      background: var(--blue);
+      z-index: 200;
+      transition: width 0.08s linear;
+    }
+
+    /* Sticky Top Navbar with sliding underline */
+    .navbar {
+      position: sticky;
+      top: 0;
+      z-index: 120;
+      height: 56px;
+      background: rgba(255, 255, 255, 0.9);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-inner {
+      max-width: 1180px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      text-decoration: none;
+      color: var(--text);
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+
+    .nav-links-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      height: 100%;
+      gap: 4px;
+    }
+
+    .nav-link {
+      display: inline-flex;
+      align-items: center;
+      height: 100%;
+      padding: 0 13px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+      text-decoration: none;
+      white-space: nowrap;
+      transition: color 0.18s ease;
+    }
+
+    .nav-link:hover,
+    .nav-link.active {
+      color: var(--blue);
+    }
+
+    .nav-link.active {
+      font-weight: 600;
+    }
+
+    .nav-indicator {
+      position: absolute;
+      bottom: -1px;
+      left: 0;
+      height: 2px;
+      width: 40px;
+      background: var(--blue);
+      transform: translateX(0px);
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), width 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Slim, elongated buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 36px;
+      min-width: 196px;
+      padding: 0 28px;
+      border-radius: 3px;
+      border: 1px solid transparent;
+      font-family: var(--font-sans);
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: none;
+      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
+    }
+
+    .btn:active {
+      transform: translateY(1px);
+    }
+
+    .btn-primary {
+      background: var(--blue);
+      color: #ffffff;
+      border-color: var(--blue);
+    }
+
+    .btn-primary:hover {
+      background: var(--blue-hover);
+      border-color: var(--blue-hover);
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--blue);
+      border-color: var(--border-strong);
+    }
+
+    .btn-secondary:hover {
+      background: var(--blue-soft);
+      border-color: var(--blue);
+    }
+
+    .btn-sm {
+      height: 30px;
+      min-width: 120px;
+      padding: 0 18px;
+      font-size: 12.5px;
+    }
+
+    /* Minimal floating left scroll rail (keeps sliding vertical TOC animation) */
+    .rail-toc {
+      position: fixed;
+      left: max(14px, calc((100vw - 1180px) / 2 - 42px));
+      top: 50%;
+      transform: translateY(-50%);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 6px 0 6px 10px;
+      border-left: 1px solid var(--border);
+      z-index: 90;
+    }
+
+    .rail-indicator {
+      position: absolute;
+      left: -1.5px;
+      top: 0;
+      width: 3px;
+      height: 18px;
+      background: var(--blue);
+      border-radius: 1px;
+      transform: translateY(6px);
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+
+    .rail-dot {
+      display: block;
+      width: 10px;
+      height: 18px;
+      position: relative;
+      text-decoration: none;
+    }
+
+    .rail-dot::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 50%;
+      width: 5px;
+      height: 5px;
+      margin-top: -2.5px;
+      border-radius: 1px;
+      background: var(--border-strong);
+      transition: background-color 0.2s ease, transform 0.2s ease;
+    }
+
+    .rail-dot.active::before,
+    .rail-dot:hover::before {
+      background: var(--blue);
+      transform: scale(1.25);
+    }
+
+    .rail-tip {
+      position: absolute;
+      left: 16px;
+      top: 50%;
+      transform: translateY(-50%) translateX(-4px);
+      background: var(--text);
+      color: #ffffff;
+      font-size: 11.5px;
+      padding: 2px 8px;
+      border-radius: var(--radius-sm);
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+
+    .rail-dot:hover .rail-tip {
+      opacity: 1;
+      transform: translateY(-50%) translateX(0);
+    }
+
+    /* Page container */
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Mouse-reactive cards */
+    .tilt-card {
+      position: relative;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      transform-style: preserve-3d;
+      transform: perspective(1000px) rotateX(0deg) rotateY(0deg);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease, box-shadow 0.24s ease;
+      box-shadow: var(--shadow-sm);
+      will-change: transform;
+    }
+
+    .tilt-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(
+        380px circle at var(--mx, 50%) var(--my, 50%),
+        rgba(59, 130, 246, 0.12),
+        transparent 65%
+      );
+      transition: opacity 0.22s ease;
+      z-index: 1;
+    }
+
+    .tilt-card:hover {
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-hover);
+    }
+
+    .tilt-card:hover::before {
+      opacity: 1;
+    }
+
+    .tilt-card > * {
+      position: relative;
+      z-index: 2;
+    }
+
+    /* Hero Section */
+    .hero {
+      padding: 58px 0 42px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 44px;
+      align-items: center;
+    }
+
+    .hero-title {
+      margin: 0 0 14px;
+      font-size: 52px;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.05;
+      color: var(--text);
+    }
+
+    .hero-desc {
+      margin: 0 0 24px;
+      font-size: 16.5px;
+      line-height: 1.65;
+      color: var(--text-muted);
+      max-width: 490px;
+    }
+
+    .hero-desc strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .hero-cta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    .hero-specs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--surface);
+      width: fit-content;
+      max-width: 100%;
+      overflow: hidden;
+    }
+
+    .spec-chip {
+      padding: 7px 14px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      border-right: 1px solid var(--border-soft);
+      white-space: nowrap;
+    }
+
+    .spec-chip:last-child {
+      border-right: 0;
+    }
+
+    .spec-chip strong {
+      color: var(--blue);
+      font-weight: 600;
+    }
+
+    /* 4:3 Live Preview & Demo Stage */
+    .shot-frame {
+      aspect-ratio: 4 / 3;
+      width: 100%;
+      background-color: #eaf2fb;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+
+    .shot-badge {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 8;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 2px 7px;
+      background: rgba(255, 255, 255, 0.9);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      color: var(--blue);
+      font-weight: 600;
+    }
+
+    /* ===== Hero Animated Lookup Demo (Move -> Select -> Hover -> Bloom) ===== */
+    .demo-stage {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      background: linear-gradient(180deg, #f4efe6 0%, #ede6d8 100%);
+      padding: 16px 22px;
+      font-family: "Times New Roman", Georgia, serif;
+      color: #2c2823;
+      overflow: hidden;
+    }
+
+    .demo-prose {
+      font-size: 13px;
+      line-height: 1.66;
+      letter-spacing: 0.005em;
+      color: #363029;
+      text-align: justify;
+    }
+
+    .demo-word-wrap {
+      position: relative;
+      display: inline-block;
+      padding: 0 2px;
+      border-radius: 2px;
+    }
+
+    .demo-word-bg {
+      position: absolute;
+      inset: 1px -1px;
+      background: rgba(26, 91, 196, 0.28);
+      border-radius: 2px;
+      transform-origin: left center;
+      transform: scaleX(0);
+      animation: demoHighlight 7.2s linear infinite;
+    }
+
+    .demo-word-text {
+      position: relative;
+      z-index: 1;
+      font-weight: 600;
+      color: #1c1814;
+    }
+
+    /* Animated cursor anchored directly to the exact bounding box of "veteran" */
+    .demo-cursor {
+      position: absolute;
+      left: 0%;
+      top: 58%;
+      margin-left: -4px;
+      margin-top: -2px;
+      z-index: 25;
+      pointer-events: none;
+      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.28));
+      animation: demoCursorMove 7.2s linear infinite;
+    }
+
+    /* 350ms dwell indicator ring pinned to the exact right edge of "veteran" */
+    .demo-dwell-ring {
+      position: absolute;
+      left: 100%;
+      top: 58%;
+      width: 24px;
+      height: 24px;
+      margin-left: -12px;
+      margin-top: -12px;
+      border-radius: 50%;
+      border: 2px solid var(--blue);
+      z-index: 18;
+      opacity: 0;
+      transform: scale(0.4);
+      pointer-events: none;
+      animation: demoDwell 7.2s ease-out infinite;
+    }
+
+    /* Frosted glass WinkUp popup blooming right above "veteran" */
+    .demo-popup {
+      position: absolute;
+      left: 12%;
+      top: 6%;
+      width: 76%;
+      z-index: 12;
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.88);
+      box-shadow: 0 14px 36px rgba(18, 30, 46, 0.18), 0 0 0 1px rgba(26, 91, 196, 0.12);
+      border-radius: 10px;
+      padding: 10px 12px 7px;
+      font-family: var(--font-sans);
+      transform-origin: 48% 114%;
+      opacity: 0;
+      transform: scale(0.18) translateY(30px);
+      animation: demoPopupBloom 7.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+    }
+
+    .demo-pop-head {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    .demo-pop-word {
+      font-family: "Times New Roman", Georgia, serif;
+      font-size: 15px;
+      font-weight: 700;
+      color: #111418;
+    }
+    .demo-pop-ph {
+      font-family: "Times New Roman", serif;
+      font-size: 11px;
+      color: #636b78;
+    }
+    .demo-pop-tts {
+      font-size: 9.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(26, 91, 196, 0.11);
+      color: var(--blue);
+      font-weight: 600;
+    }
+    .demo-pop-pos {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      font-size: 11.5px;
+      color: #1e242c;
+      line-height: 1.45;
+    }
+    .demo-pos-tag {
+      font-family: "Times New Roman", serif;
+      font-style: italic;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--blue);
+      background: rgba(26, 91, 196, 0.1);
+      padding: 0 4px;
+      border-radius: 3px;
+    }
+    .demo-pop-line {
+      height: 1px;
+      background: rgba(18, 30, 46, 0.1);
+      margin: 6px 0;
+    }
+    .demo-pop-dict {
+      display: inline-block;
+      font-size: 9.5px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: rgba(26, 91, 196, 0.1);
+      color: var(--blue);
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .demo-pop-ex {
+      border-left: 2px solid rgba(26, 91, 196, 0.28);
+      padding-left: 7px;
+      font-family: "Times New Roman", serif;
+      font-size: 11px;
+      color: #2b323c;
+      line-height: 1.4;
+    }
+    .demo-pop-ex-zh {
+      font-family: var(--font-sans);
+      font-size: 10px;
+      color: #626c7a;
+      margin-top: 1px;
+    }
+    .demo-pop-foot {
+      margin-top: 7px;
+      padding-top: 5px;
+      border-top: 1px solid rgba(18, 30, 46, 0.08);
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: #5c6674;
+    }
+    .demo-status-pill {
+      position: absolute;
+      left: 12px;
+      bottom: 10px;
+      z-index: 18;
+      background: rgba(18, 30, 46, 0.78);
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 3px 9px;
+      border-radius: 99px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .demo-status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #60a5fa;
+    }
+
+    @keyframes demoCursorMove {
+      0%   { left: 260%; top: 240%; opacity: 0; }
+      6%   { left: 260%; top: 240%; opacity: 1; }
+      18%  { left: 0%;   top: 58%;  opacity: 1; }
+      34%  { left: 100%; top: 58%;  opacity: 1; }
+      48%  { left: 100%; top: 58%;  opacity: 1; }
+      88%  { left: 100%; top: 58%;  opacity: 1; }
+      95%  { left: 180%; top: 150%; opacity: 0; }
+      100% { left: 260%; top: 240%; opacity: 0; }
+    }
+
+    @keyframes demoHighlight {
+      0%, 18%  { transform: scaleX(0); opacity: 1; }
+      34%, 88% { transform: scaleX(1); opacity: 1; }
+      94%, 100%{ transform: scaleX(1); opacity: 0; }
+    }
+
+    @keyframes demoDwell {
+      0%, 34%  { opacity: 0; transform: scale(0.4); }
+      39%      { opacity: 0.9; transform: scale(1); }
+      47%      { opacity: 0; transform: scale(1.75); }
+      100%     { opacity: 0; transform: scale(1.75); }
+    }
+
+    @keyframes demoPopupBloom {
+      0%, 44%  { opacity: 0; transform: scale(0.18) translateY(34px); }
+      56%      { opacity: 1; transform: scale(1) translateY(0); }
+      86%      { opacity: 1; transform: scale(1) translateY(0); }
+      93%, 100%{ opacity: 0; transform: scale(0.92) translateY(6px); }
+    }
+
+    /* ===== Miniature Console UI Mockups for Gallery Cards 2 & 3 ===== */
+    .ui-mock {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(155deg, #f7faff 0%, #eaf2fb 100%);
+      display: flex;
+      font-family: var(--font-sans);
+      color: var(--text);
+      font-size: 11px;
+    }
+    .ui-mock-side {
+      width: 30%;
+      background: rgba(255, 255, 255, 0.72);
+      border-right: 1px solid var(--border);
+      padding: 12px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .ui-mock-brand {
+      font-weight: 700;
+      font-size: 12px;
+      color: var(--blue);
+      margin-bottom: 6px;
+      padding-left: 4px;
+    }
+    .ui-mock-nav {
+      padding: 5px 7px;
+      border-radius: 5px;
+      color: var(--text-muted);
+      font-size: 10px;
+      font-weight: 500;
+    }
+    .ui-mock-nav.active {
+      background: var(--blue-soft);
+      color: var(--blue);
+      font-weight: 600;
+    }
+    .ui-mock-main {
+      flex: 1;
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      overflow: hidden;
+    }
+    .ui-mock-h {
+      font-size: 12px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 2px;
+    }
+    .ui-mock-btn {
+      font-size: 9px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: var(--blue);
+      color: #fff;
+      font-weight: 600;
+    }
+    .ui-mock-card {
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 9px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ui-mock-title { font-weight: 600; font-size: 10.5px; color: var(--text); }
+    .ui-mock-sub { font-size: 9px; color: var(--text-muted); margin-top: 2px; }
+    .ui-mock-pill {
+      font-size: 8.5px;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: var(--blue-soft);
+      color: var(--blue);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .ui-mock-sw {
+      width: 24px;
+      height: 13px;
+      border-radius: 99px;
+      background: var(--blue);
+      position: relative;
+      flex-shrink: 0;
+    }
+    .ui-mock-sw::after {
+      content: "";
+      position: absolute;
+      right: 2px;
+      top: 2px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #fff;
+    }
+
+    .hero-preview {
+      cursor: pointer;
+    }
+
+    .hero-preview-bar {
+      height: 30px;
+      padding: 0 12px;
+      background: var(--surface-tint);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .win-dots {
+      display: inline-flex;
+      gap: 5px;
+    }
+
+    .win-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 1px;
+      background: var(--border-strong);
+    }
+
+    /* Metrics strip */
+    .metrics-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      padding-bottom: 14px;
+    }
+
+    .metric-card {
+      padding: 18px 22px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .metric-num {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--blue);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .metric-name {
+      font-size: 13.5px;
+      color: var(--text-muted);
+      font-weight: 500;
+      text-align: right;
+    }
+
+    /* Sections */
+    .band {
+      padding: 46px 0;
+      border-top: 1px solid var(--border-soft);
+    }
+
+    .band-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    .band-title {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    /* Feature cards */
+    .feature-card {
+      padding: 22px 24px;
+    }
+
+    .feature-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 3px;
+      background: var(--blue-soft);
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--blue);
+      margin-bottom: 14px;
+    }
+
+    .feature-title {
+      margin: 0 0 6px;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .feature-body {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-muted);
+      line-height: 1.6;
+    }
+
+    /* Trigger mode cards */
+    .trigger-card {
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .trigger-visual {
+      height: 68px;
+      background: var(--bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 3px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: var(--blue);
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
+    .keycap {
+      padding: 3px 9px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-bottom-width: 2px;
+      border-radius: 3px;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .select-mock {
+      padding: 3px 8px;
+      background: rgba(26, 91, 196, 0.14);
+      border-left: 2px solid var(--blue);
+      border-right: 2px solid var(--blue);
+      color: var(--text);
+      font-size: 12.5px;
+    }
+
+    .trigger-title {
+      margin: 0;
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .trigger-body {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-muted);
+      line-height: 1.55;
+    }
+
+    /* Dictionary split section */
+    .dict-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+      gap: 20px;
+      align-items: stretch;
+    }
+
+    .steps-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .step-item {
+      padding: 15px 18px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .step-num {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--blue);
+      background: var(--blue-soft);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      padding: 3px 8px;
+      flex-shrink: 0;
+    }
+
+    .step-text {
+      font-size: 14px;
+      color: var(--text);
+      font-weight: 500;
+    }
+
+    .table-card {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .fmt-table {
+      width: 100%;
+      height: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+
+    .fmt-table thead th {
+      background: var(--surface-tint);
+      padding: 11px 16px;
+      text-align: left;
+      font-weight: 600;
+      color: var(--text);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .fmt-table tbody td {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-soft);
+      color: var(--text);
+    }
+
+    .fmt-table tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .code-tag {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 1px 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 2px;
+      color: var(--blue);
+    }
+
+    /* Screenshots gallery */
+    .shot-card {
+      cursor: pointer;
+    }
+
+    .shot-card .shot-frame {
+      border-bottom: 1px solid var(--border);
+    }
+
+    .shot-cap {
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text);
+      background: var(--surface);
+    }
+
+    .shot-ext {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    /* Bottom Download Banner */
+    .download-banner {
+      margin: 46px 0 54px;
+      padding: 34px 36px;
+      background:
+        linear-gradient(120deg, #ffffff 0%, #eaf2fb 100%);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 24px;
+    }
+
+    .dl-left h2 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .dl-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .dl-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    /* Footer */
+    .footer {
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      padding: 20px 0;
+    }
+
+    .footer-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+
+    .footer-lang {
+      border: 0;
+      background: none;
+      padding: 0;
+      color: var(--blue);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+
+    .footer-lang:hover {
+      text-decoration: underline;
+    }
+
+    /* Lightbox modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(16, 30, 52, 0.54);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 250;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal {
+      width: min(720px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: 0 20px 52px rgba(16, 30, 52, 0.28);
+    }
+
+    .modal-head {
+      padding: 10px 14px;
+      background: var(--surface-tint);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+
+    .modal-close {
+      height: 28px;
+      min-width: 84px;
+      padding: 0 14px;
+      border: 1px solid var(--border-strong);
+      border-radius: 3px;
+      background: var(--surface);
+      color: var(--blue);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .modal-close:hover {
+      background: var(--blue-soft);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--text);
+      color: #ffffff;
+      font-size: 13px;
+      padding: 10px 16px;
+      border-radius: var(--radius);
+      border-left: 3px solid var(--blue-line);
+      box-shadow: 0 10px 26px rgba(16, 30, 52, 0.24);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 300;
+      max-width: 340px;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Scroll reveal */
+    .reveal {
+      opacity: 0;
+      transform: translateY(14px);
+      transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1), transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .reveal.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @media (max-width: 1260px) {
+      .rail-toc {
+        display: none;
+      }
+    }
+
+    @media (max-width: 940px) {
+      .hero {
+        grid-template-columns: 1fr;
+        gap: 28px;
+        padding: 36px 0 28px;
+      }
+      .hero-title {
+        font-size: 40px;
+      }
+      .dict-layout {
+        grid-template-columns: 1fr;
+      }
+      .grid-3,
+      .metrics-strip {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .nav-links-wrap {
+        display: none;
+      }
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+      .download-banner {
+        padding: 24px 20px;
+      }
+      .btn {
+        width: 100%;
+        min-width: 0;
+      }
+      .btn-sm {
+        width: auto;
+        min-width: 96px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .reveal { opacity: 1; transform: none; transition: none; }
+      .tilt-card { transform: none !important; transition: border-color 0.2s ease; }
+      .nav-indicator, .rail-indicator { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="scroll-progress" id="scrollProgress"></div>
+
+  <!-- Minimal floating left rail with sliding bar -->
+  <nav class="rail-toc" aria-label="Section index">
+    <div class="rail-indicator" id="railIndicator"></div>
+    <a class="rail-dot active" href="#top" data-section="top"><span class="rail-tip" data-i18n="navTop">顶部</span></a>
+    <a class="rail-dot" href="#features" data-section="features"><span class="rail-tip" data-i18n="navFeatures">特性</span></a>
+    <a class="rail-dot" href="#triggers" data-section="triggers"><span class="rail-tip" data-i18n="navTriggers">触发方式</span></a>
+    <a class="rail-dot" href="#dictionaries" data-section="dictionaries"><span class="rail-tip" data-i18n="navDict">词典导入</span></a>
+    <a class="rail-dot" href="#screenshots" data-section="screenshots"><span class="rail-tip" data-i18n="navShots">界面预览</span></a>
+    <a class="rail-dot" href="#download" data-section="download"><span class="rail-tip" data-i18n="navDownload">下载</span></a>
+  </nav>
+
+  <header class="navbar">
+    <div class="nav-inner">
+      <a class="brand" href="#top">
+        <img src="assets/winkup-icon.png" alt="WinkUp" width="24" height="24" style="border-radius:5px;display:block;">
+        <span>WinkUp</span>
+      </a>
+
+      <div class="nav-links-wrap" id="navLinksWrap">
+        <a class="nav-link active" href="#top" data-section="top" data-i18n="navTop">顶部</a>
+        <a class="nav-link" href="#features" data-section="features" data-i18n="navFeatures">特性</a>
+        <a class="nav-link" href="#triggers" data-section="triggers" data-i18n="navTriggers">触发方式</a>
+        <a class="nav-link" href="#dictionaries" data-section="dictionaries" data-i18n="navDict">词典导入</a>
+        <a class="nav-link" href="#screenshots" data-section="screenshots" data-i18n="navShots">界面预览</a>
+        <a class="nav-link" href="#download" data-section="download" data-i18n="navDownload">下载</a>
+        <div class="nav-indicator" id="navIndicator"></div>
+      </div>
+
+      <div class="nav-right">
+        <button class="btn btn-secondary btn-sm" id="langToggle" type="button">EN / 中</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero Download Section -->
+    <section class="hero reveal visible" id="top">
+      <div>
+        <h1 class="hero-title">WinkUp</h1>
+        <p class="hero-desc" data-i18n="heroDesc">
+          Windows 全局划词翻译工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>28 MB</strong>）。支持 77 万词离线词典一键下载、国内直连/海外/大模型长句翻译、全球 5 路真人发音热切换与原生毛玻璃动效。
+        </p>
+
+        <div class="hero-cta">
+          <button class="btn btn-primary" type="button" data-action="download">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2.5v8m0 0l-3-3m3 3l3-3M2.5 13h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
+            </svg>
+            <span data-i18n="btnDownload">下载 Windows 安装包</span>
+          </button>
+          <button class="btn btn-secondary" type="button" data-action="github">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.5 7.5 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+            </svg>
+            <span data-i18n="btnGithub">GitHub 仓库</span>
+          </button>
+        </div>
+
+        <div class="hero-specs">
+          <div class="spec-chip"><strong>v1.0.0</strong></div>
+          <div class="spec-chip">Windows 10 / 11 x64</div>
+          <div class="spec-chip">1.39 MB Setup</div>
+          <div class="spec-chip">~28 MB RAM</div>
+          <div class="spec-chip">MIT</div>
+        </div>
+      </div>
+
+      <div class="tilt-card hero-preview" data-shot="1" role="button" tabindex="0">
+        <div class="hero-preview-bar">
+          <span class="win-dots"><span class="win-dot"></span><span class="win-dot"></span><span class="win-dot"></span></span>
+          <span>WinkUp Live Demo · 划词 · 停顿 · 展开</span>
+        </div>
+        <div class="shot-frame" id="heroDemoFrame">
+          <span class="shot-badge">LIVE</span>
+          <div class="demo-stage">
+            <div class="demo-popup">
+              <div class="demo-pop-head">
+                <span class="demo-pop-word">veteran</span>
+                <span class="demo-pop-ph">/ˈvetərən/</span>
+                <span class="demo-pop-tts">美音</span>
+              </div>
+              <div class="demo-pop-pos"><span class="demo-pos-tag">n.</span><span>老兵；经验丰富的人；老手</span></div>
+              <div class="demo-pop-pos"><span class="demo-pos-tag">adj.</span><span>经验丰富的；老练的</span></div>
+              <div class="demo-pop-line"></div>
+              <div class="demo-pop-dict">ECDICT 标准英汉词典</div>
+              <div class="demo-pop-ex">
+                He is a <strong>veteran</strong> of two wars and a skilled mentor.
+                <div class="demo-pop-ex-zh">他是参加过两次战争的老兵，也是一位经验丰富的导师。</div>
+              </div>
+              <div class="demo-pop-foot">
+                <span>★ 添加至生词本 · 不计入历史</span>
+                <span>复制 · 设置</span>
+              </div>
+            </div>
+            <div class="demo-prose">
+              In my younger and more vulnerable years my father gave me some advice that I've been turning over in my mind ever since. "Whenever you feel like criticizing any one," he told me, "just remember that all the people in this world haven't had the advantages that you've had." He didn't say any more, but we've always been unusually communicative in a reserved way, and I understood that he meant a great deal more than that. In consequence, I'm inclined to reserve all judgements, a habit that has opened up many curious natures to me and also made me the victim of not a few
+              <span class="demo-word-wrap"><span class="demo-word-bg"></span><span class="demo-word-text">veteran</span><span class="demo-dwell-ring"></span><svg class="demo-cursor" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 3l13.5 10.2-5.6 1.1-2.8 5.2L5 3z" fill="#111827" stroke="#ffffff" stroke-width="1.6" stroke-linejoin="round"/></svg></span>
+              bores. The abnormal mind is quick to detect and attach itself to this quality when it appears in a normal person, and so it came about that in college I was unjustly accused of being a politician, because I was privy to the secret griefs of wild, unknown men. Most of the confidences were unsought—frequently I have feigned sleep, preoccupation, or a hostile levity when I realized by some unmistakable sign that an intimate revelation was quivering on the horizon.
+            </div>
+            <div class="demo-status-pill"><span class="demo-status-dot"></span><span>Move -> Select -> Hold 350ms -> Bloom</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Key metrics strip -->
+    <div class="metrics-strip reveal">
+      <div class="tilt-card metric-card">
+        <span class="metric-num">1.39 MB</span>
+        <span class="metric-name" data-i18n="m1">单文件安装包 / 约 28 MB 常驻</span>
+      </div>
+      <div class="tilt-card metric-card">
+        <span class="metric-num" data-i18n="m2Val">77 万+</span>
+        <span class="metric-name" data-i18n="m2Label">离线词条 / 多地区在线源</span>
+      </div>
+      <div class="tilt-card metric-card">
+        <span class="metric-num" data-i18n="m3Val">5 路</span>
+        <span class="metric-name" data-i18n="m3Label">全球容灾发音热切换</span>
+      </div>
+    </div>
+
+    <!-- Features -->
+    <section class="band reveal" id="features">
+      <div class="band-head">
+        <h2 class="band-title" data-i18n="hFeatures">核心特性</h2>
+      </div>
+      <div class="grid-2">
+        <article class="tilt-card feature-card">
+          <div class="feature-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <rect x="4" y="4" width="16" height="16" rx="2"/>
+              <path d="M9 12h6M12 9v6"/>
+            </svg>
+          </div>
+          <h3 class="feature-title" data-i18n="f1Title">轻量化，低内存占用</h3>
+          <p class="feature-body" data-i18n="f1Body">原生 C++20 打造，单文件安装包仅 1.39 MB；托盘常驻约 28 MB，控制台静默关闭即彻底释放界面内存。</p>
+        </article>
+        <article class="tilt-card feature-card">
+          <div class="feature-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+            </svg>
+          </div>
+          <h3 class="feature-title" data-i18n="f2Title">离线词典 + 全球多源翻译</h3>
+          <p class="feature-body" data-i18n="f2Body">内置 77 万词 ECDICT 离线库一键下载与本地导入；长句自动合并 PDF 断行，支持国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。</p>
+        </article>
+        <article class="tilt-card feature-card">
+          <div class="feature-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            </svg>
+          </div>
+          <h3 class="feature-title" data-i18n="f3Title">多源真人发音与生词本</h3>
+          <p class="feature-body" data-i18n="f3Body">内置有道美音/英音、百度语音、Google TTS 与系统离线语音 5 路自动容灾，弹窗内一键热切换；支持生词本导出 CSV / Anki 与「不计入历史」。</p>
+        </article>
+        <article class="tilt-card feature-card">
+          <div class="feature-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <rect x="3" y="4" width="18" height="14" rx="1.5"/>
+              <path d="M8 20h8M12 18v2"/>
+            </svg>
+          </div>
+          <h3 class="feature-title" data-i18n="f4Title">Windows 原生精准取词与毛玻璃</h3>
+          <p class="feature-body" data-i18n="f4Body">针对 Windows 10/11 高 DPI、PDF 与浏览器精准取词优化，搭配原生 Acrylic 毛玻璃、VSync 光标处平滑展开与首次地区引导。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Trigger Modes -->
+    <section class="band reveal" id="triggers">
+      <div class="band-head">
+        <h2 class="band-title" data-i18n="hTriggers">三种触发方式</h2>
+      </div>
+      <div class="grid-3">
+        <article class="tilt-card trigger-card">
+          <div class="trigger-visual">
+            <span class="select-mock">veteran</span>
+            <span>+</span>
+            <span class="keycap">Alt / Shift</span>
+          </div>
+          <h3 class="trigger-title" data-i18n="t1Title">选中后轻按快捷键</h3>
+          <p class="trigger-body" data-i18n="t1Body">划选任意单词或整段文本后轻按 Alt（可切换 Shift 或 Ctrl+D），即时显示「解析中…」并展开卡片。</p>
+        </article>
+
+        <article class="tilt-card trigger-card">
+          <div class="trigger-visual">
+            <span class="select-mock">veteran</span>
+            <span>→</span>
+            <span class="keycap" data-i18n="t2Key">停顿 350ms</span>
+          </div>
+          <h3 class="trigger-title" data-i18n="t2Title">划词末尾停顿长按</h3>
+          <p class="trigger-body" data-i18n="t2Body">拖选结束手不松开停顿 350ms（选区稳定校验防误弹），窗口直接从光标处丝滑展开。</p>
+        </article>
+
+        <article class="tilt-card trigger-card">
+          <div class="trigger-visual">
+            <span class="select-mock">word</span>
+            <span>→</span>
+            <span class="keycap" data-i18n="t3Key">中键 / 悬停</span>
+          </div>
+          <h3 class="trigger-title" data-i18n="t3Title">鼠标中键或悬停长按</h3>
+          <p class="trigger-body" data-i18n="t3Body">可选开启鼠标中键点击触发，或在已有选区/单词上原地长按；点击卡片外任意位置即刻关闭。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Dictionaries -->
+    <section class="band reveal" id="dictionaries">
+      <div class="band-head">
+        <h2 class="band-title" data-i18n="hDict">词典下载与导入</h2>
+      </div>
+      <div class="dict-layout">
+        <div class="steps-stack">
+          <div class="tilt-card step-item">
+            <span class="step-num">01</span>
+            <span class="step-text" data-i18n="step1">在控制台「词典下载中心」一键下载内置 77 万词 ECDICT / Webster 词库。</span>
+          </div>
+          <div class="tilt-card step-item">
+            <span class="step-num">02</span>
+            <span class="step-text" data-i18n="step2">也可点击「导入本地词典」，自动解析并构建毫秒级 SQLite 索引。</span>
+          </div>
+          <div class="tilt-card step-item">
+            <span class="step-num">03</span>
+            <span class="step-text" data-i18n="step3">自由开关词典与多地区在线引擎，单词离线直出、长句自动连贯翻译。</span>
+          </div>
+        </div>
+
+        <div class="tilt-card table-card">
+          <table class="fmt-table">
+            <thead>
+              <tr>
+                <th data-i18n="dtColFmt">格式</th>
+                <th data-i18n="dtColExt">扩展名</th>
+                <th data-i18n="dtColNote">说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>SQLite 词典库</strong></td>
+                <td><span class="code-tag">.sqlite</span> <span class="code-tag">.db</span></td>
+                <td data-i18n="dtR1">ECDICT 预建库与标准 SQLite 索引词典，查询 &lt; 2ms</td>
+              </tr>
+              <tr>
+                <td><strong>ECDICT CSV</strong></td>
+                <td><span class="code-tag">.csv</span></td>
+                <td data-i18n="dtR2">内置 77 万词标准英汉词库，自动建库（含音标/词形/考纲）</td>
+              </tr>
+              <tr>
+                <td><strong>JSON 词典</strong></td>
+                <td><span class="code-tag">.json</span></td>
+                <td data-i18n="dtR3">键值格式词典（内置 Webster 10 万+ 英英词典一键下载）</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Screenshots -->
+    <section class="band reveal" id="screenshots">
+      <div class="band-head">
+        <h2 class="band-title" data-i18n="hShots">界面预览</h2>
+      </div>
+      <div class="grid-3">
+        <div class="tilt-card shot-card" data-shot="1" role="button" tabindex="0">
+          <div class="shot-frame">
+            <span class="shot-badge">DEMO</span>
+            <div class="demo-stage" style="padding:14px 16px;">
+              <div class="demo-prose" style="font-size:10.5px;line-height:1.55;">
+                ...made me the victim of not a few <span style="background:rgba(26,91,196,0.24);padding:0 2px;border-radius:2px;font-weight:700;">veteran</span> bores. The abnormal mind is quick to detect...
+              </div>
+              <div style="margin-top:8px;background:rgba(255,255,255,0.88);border:1px solid rgba(26,91,196,0.16);border-radius:8px;padding:8px 10px;font-family:var(--font-sans);box-shadow:0 8px 20px rgba(18,30,46,0.12);">
+                <div style="display:flex;align-items:baseline;gap:5px;margin-bottom:3px;">
+                  <span style="font-family:'Times New Roman',serif;font-size:12.5px;font-weight:700;">veteran</span>
+                  <span style="font-family:'Times New Roman',serif;font-size:9.5px;color:#636b78;">/ˈvetərən/</span>
+                  <span class="demo-pop-tts" style="font-size:8.5px;">美音</span>
+                </div>
+                <div style="font-size:9.5px;color:#1e242c;"><span class="demo-pos-tag" style="font-size:8.5px;">n.</span> 老兵；经验丰富的人；老手</div>
+                <div class="demo-pop-line" style="margin:4px 0;"></div>
+                <div class="demo-pop-ex" style="font-size:9px;">He is a <strong>veteran</strong> of two wars.</div>
+              </div>
+            </div>
+          </div>
+          <div class="shot-cap">
+            <span data-i18n="cap1">划词毛玻璃弹窗与例句加粗</span>
+            <span class="shot-ext">Live UI</span>
+          </div>
+        </div>
+
+        <div class="tilt-card shot-card" data-shot="2" role="button" tabindex="0">
+          <div class="shot-frame">
+            <span class="shot-badge">DICT</span>
+            <div class="ui-mock">
+              <div class="ui-mock-side">
+                <div class="ui-mock-brand">WinkUp</div>
+                <div class="ui-mock-nav">输入翻译</div>
+                <div class="ui-mock-nav active">词典下载中心</div>
+                <div class="ui-mock-nav">生词本</div>
+                <div class="ui-mock-nav">查询历史</div>
+                <div class="ui-mock-nav">偏好设置</div>
+              </div>
+              <div class="ui-mock-main">
+                <div class="ui-mock-h"><span>词典下载中心</span><span class="ui-mock-btn">导入本地</span></div>
+                <div class="ui-mock-card">
+                  <div><div class="ui-mock-title">ECDICT 标准英汉词典</div><div class="ui-mock-sub">770,611 词条 · SQLite &lt; 2ms</div></div>
+                  <div class="ui-mock-sw"></div>
+                </div>
+                <div class="ui-mock-card">
+                  <div><div class="ui-mock-title">Webster 英英词典</div><div class="ui-mock-sub">102,000+ 词条 · EN -&gt; EN</div></div>
+                  <span class="ui-mock-pill">一键下载</span>
+                </div>
+                <div class="ui-mock-card">
+                  <div><div class="ui-mock-title">计算机高频术语库</div><div class="ui-mock-sub">离线内置 · 秒装可用</div></div>
+                  <div class="ui-mock-sw"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="shot-cap">
+            <span data-i18n="cap2">词典下载中心与本地导入</span>
+            <span class="shot-ext">Console</span>
+          </div>
+        </div>
+
+        <div class="tilt-card shot-card" data-shot="3" role="button" tabindex="0">
+          <div class="shot-frame">
+            <span class="shot-badge">CONFIG</span>
+            <div class="ui-mock">
+              <div class="ui-mock-side">
+                <div class="ui-mock-brand">WinkUp</div>
+                <div class="ui-mock-nav">输入翻译</div>
+                <div class="ui-mock-nav">词典下载中心</div>
+                <div class="ui-mock-nav">生词本</div>
+                <div class="ui-mock-nav">查询历史</div>
+                <div class="ui-mock-nav active">偏好设置</div>
+              </div>
+              <div class="ui-mock-main">
+                <div class="ui-mock-h"><span>触发与偏好设置</span><span class="ui-mock-btn">保存</span></div>
+                <div class="ui-mock-card">
+                  <div><div class="ui-mock-title">左键停顿长按 + Alt 快捷键</div><div class="ui-mock-sub">350ms 稳定防误弹</div></div>
+                  <div class="ui-mock-sw"></div>
+                </div>
+                <div class="ui-mock-card">
+                  <div><div class="ui-mock-title">多地区在线翻译提供商</div><div class="ui-mock-sub">国内直连 / DeepSeek / Google / DeepL</div></div>
+                  <span class="ui-mock-pill">可切换</span>
+                </div>
+                <div class="ui-mock-card">
+                  <div><div class="ui-mock-title">5 路全球容灾读音源</div><div class="ui-mock-sub">有道美英 / 百度 / Google / 离线</div></div>
+                  <span class="ui-mock-pill">试听</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="shot-cap">
+            <span data-i18n="cap3">触发、多源翻译与读音设置</span>
+            <span class="shot-ext">Settings</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download CTA Banner -->
+    <section class="tilt-card download-banner reveal" id="download">
+      <div class="dl-left">
+        <h2 data-i18n="dlHeading">下载 WinkUp</h2>
+        <div class="dl-meta">
+          <span data-i18n="dlVer">v1.0.0</span>
+          <span>Windows 10 / 11 x64</span>
+          <span data-i18n="dlSize">WinkUp_Setup.exe · 1.39 MB</span>
+          <span data-i18n="dlLic">MIT License</span>
+        </div>
+      </div>
+      <div class="dl-actions">
+        <button class="btn btn-primary" type="button" data-action="download">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.5v8m0 0l-3-3m3 3l3-3M2.5 13h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
+          </svg>
+          <span data-i18n="btnDownload">下载 Windows 安装包</span>
+        </button>
+        <button class="btn btn-secondary" type="button" data-action="github">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.5 7.5 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span data-i18n="btnGithub">GitHub 仓库</span>
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span data-i18n="footerText">WinkUp v1.0.0 · Windows 全局划词翻译工具（轻量化，低内存占用）</span>
+      <button class="footer-lang" id="footerLangLink" type="button" data-i18n="footerLang">Switch to English</button>
+    </div>
+  </footer>
+
+  <!-- Lightbox Modal -->
+  <div class="modal-backdrop" id="shotModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <span id="modalTitle">划词弹窗</span>
+        <button class="modal-close" type="button" id="modalClose" data-i18n="btnClose">关闭</button>
+      </div>
+      <div class="shot-frame" id="modalBody"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const i18n = {
+      zh: {
+        title: "WinkUp — Windows 全局划词翻译工具",
+        navTop: "顶部",
+        navFeatures: "特性",
+        navTriggers: "触发方式",
+        navDict: "词典导入",
+        navShots: "界面预览",
+        navDownload: "下载",
+        heroDesc: "Windows 全局划词翻译工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>28 MB</strong>）。支持 77 万词离线词典一键下载、国内直连/海外/大模型长句翻译、全球 5 路真人发音热切换与原生毛玻璃动效。",
+        btnDownload: "下载 Windows 安装包",
+        btnGithub: "GitHub 仓库",
+        m1: "单文件安装包 / 约 28 MB 常驻",
+        m2Val: "77 万+",
+        m2Label: "离线词条 / 多地区在线源",
+        m3Val: "5 路",
+        m3Label: "全球容灾发音热切换",
+        hFeatures: "核心特性",
+        f1Title: "轻量化，低内存占用",
+        f1Body: "原生 C++20 打造，单文件安装包仅 1.39 MB；托盘常驻约 28 MB，控制台静默关闭即彻底释放界面内存。",
+        f2Title: "离线词典 + 全球多源翻译",
+        f2Body: "内置 77 万词 ECDICT 离线库一键下载与本地导入；长句自动合并 PDF 断行，支持国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。",
+        f3Title: "多源真人发音与生词本",
+        f3Body: "内置有道美音/英音、百度语音、Google TTS 与系统离线语音 5 路自动容灾，弹窗内一键热切换；支持生词本导出 CSV / Anki 与「不计入历史」。",
+        f4Title: "Windows 原生精准取词与毛玻璃",
+        f4Body: "针对 Windows 10/11 高 DPI、PDF 与浏览器精准取词优化，搭配原生 Acrylic 毛玻璃、VSync 光标处平滑展开与首次地区引导。",
+        hTriggers: "三种触发方式",
+        t1Title: "选中后轻按快捷键",
+        t1Body: "划选任意单词或整段文本后轻按 Alt（可切换 Shift 或 Ctrl+D），即时显示「解析中…」并展开卡片。",
+        t2Key: "停顿 350ms",
+        t2Title: "划词末尾停顿长按",
+        t2Body: "拖选结束手不松开停顿 350ms（选区稳定校验防误弹），窗口直接从光标处丝滑展开。",
+        t3Key: "中键 / 悬停",
+        t3Title: "鼠标中键或悬停长按",
+        t3Body: "可选开启鼠标中键点击触发，或在已有选区/单词上原地长按；点击卡片外任意位置即刻关闭。",
+        hDict: "词典下载与导入",
+        step1: "在控制台「词典下载中心」一键下载内置 77 万词 ECDICT / Webster 词库。",
+        step2: "也可点击「导入本地词典」，自动解析并构建毫秒级 SQLite 索引。",
+        step3: "自由开关词典与多地区在线引擎，单词离线直出、长句自动连贯翻译。",
+        dtColFmt: "格式",
+        dtColExt: "扩展名",
+        dtColNote: "说明",
+        dtR1: "ECDICT 预建库与标准 SQLite 索引词典，查询 &lt; 2ms",
+        dtR2: "内置 77 万词标准英汉词库，自动建库（含音标/词形/考纲）",
+        dtR3: "键值格式词典（内置 Webster 10 万+ 英英词典一键下载）",
+        hShots: "界面预览",
+        cap1: "划词毛玻璃弹窗与例句加粗",
+        cap2: "词典下载中心与本地导入",
+        cap3: "触发、多源翻译与读音设置",
+        dlHeading: "下载 WinkUp",
+        dlVer: "v1.0.0",
+        dlSize: "WinkUp_Setup.exe · 1.39 MB",
+        dlLic: "MIT License",
+        footerText: "WinkUp v1.0.0 · Windows 全局划词翻译工具（轻量化，低内存占用）",
+        footerLang: "Switch to English",
+        btnClose: "关闭",
+        toastDownload: "正在开始下载 WinkUp_Setup.exe (v1.0.0)…",
+        toastGithub: "正在打开 GitHub 仓库…"
+      },
+      en: {
+        title: "WinkUp — Lightweight Windows Global Lookup & Translator",
+        navTop: "Top",
+        navFeatures: "Features",
+        navTriggers: "Triggers",
+        navDict: "Dictionaries",
+        navShots: "Preview",
+        navDownload: "Download",
+        heroDesc: "Lightweight, low-memory global text translator for Windows (~<strong>28 MB</strong> RAM). One-click 770k-word offline dictionaries, multi-region online & LLM translation, 5-source audio TTS failover, and native Acrylic glass UI.",
+        btnDownload: "Download Windows Installer",
+        btnGithub: "GitHub Repository",
+        m1: "Single Installer / ~28 MB RAM",
+        m2Val: "770k+",
+        m2Label: "Offline Entries / Multi-Region APIs",
+        m3Val: "5 Sources",
+        m3Label: "Hot-Switch Pronunciation TTS",
+        hFeatures: "Features",
+        f1Title: "Lightweight & Low Memory",
+        f1Body: "Built in native C++20 as a 1.39 MB single installer. Tray resident ~28 MB; console destroys cleanly on close for zero idle UI memory.",
+        f2Title: "Offline Dictionaries + Global Engines",
+        f2Body: "Download 770k-word ECDICT or Webster offline libraries in one click; smart PDF line-wrap merging with CN direct, Google, DeepSeek, Qwen, Zhipu, OpenAI & DeepL.",
+        f3Title: "Multi-Source Audio & Vocabulary Book",
+        f3Body: "5-source automatic TTS failover (Youdao US/UK, Baidu, Google, Offline System) with inline hot-switching, CSV/Anki export, and one-click ignore-history.",
+        f4Title: "Native Windows Precision & Glass UI",
+        f4Body: "Tuned for Windows 10/11 High-DPI, PDF viewers & browsers, with native Acrylic blur, VSync cursor-origin bloom animation, and first-run region wizard.",
+        hTriggers: "Three Trigger Modes",
+        t1Title: "Select + Quick Hotkey",
+        t1Body: "Select any word or paragraph and tap Alt (or Shift / Ctrl+D) to show instant parsing feedback and expand the card.",
+        t2Key: "Hold 350ms",
+        t2Title: "Drag & Hold Dwell",
+        t2Body: "Pause for 350ms at the end of a drag selection (with stability check) to bloom the frosted glass card right from the cursor.",
+        t3Key: "Middle / Hover",
+        t3Title: "Middle Click or Hold Selection",
+        t3Body: "Optionally trigger via middle-click or by holding on existing text; click anywhere outside the popup to dismiss immediately.",
+        hDict: "Dictionary Download & Import",
+        step1: "One-click download built-in 770k-word ECDICT / Webster libraries in Console.",
+        step2: "Or import local .csv / .json / .sqlite files with automatic SQLite indexing.",
+        step3: "Toggle offline dictionaries, regional online engines, and 5 TTS voices anytime.",
+        dtColFmt: "Format",
+        dtColExt: "Extensions",
+        dtColNote: "Details",
+        dtR1: "Pre-built ECDICT & standard SQLite dictionaries (< 2ms query)",
+        dtR2: "770k-word ECDICT CSV with IPA phonetics, word forms & exam tags",
+        dtR3: "Key-value JSON dictionaries (built-in 100k+ Webster English-English)",
+        hShots: "Interface Preview",
+        cap1: "Frosted Lookup Card & Bolded Examples",
+        cap2: "Dictionary Download Center & Import",
+        cap3: "Triggers, Multi-Region Engines & TTS",
+        dlHeading: "Download WinkUp",
+        dlVer: "v1.0.0",
+        dlSize: "WinkUp_Setup.exe · 1.39 MB",
+        dlLic: "MIT License",
+        footerText: "WinkUp v1.0.0 · Lightweight Windows Global Lookup & Translator",
+        footerLang: "切换为中文",
+        btnClose: "Close",
+        toastDownload: "Starting download: WinkUp_Setup.exe (v1.0.0)...",
+        toastGithub: "Opening GitHub repository..."
+      }
+    };
+
+    let currentLang = "zh";
+    let toastTimer = null;
+
+    function applyLang(lang) {
+      currentLang = lang;
+      const dict = i18n[lang];
+      document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+      document.title = dict.title;
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const key = el.getAttribute("data-i18n");
+        if (dict[key] !== undefined) el.innerHTML = dict[key];
+      });
+      document.getElementById("langToggle").textContent = lang === "zh" ? "EN / 中" : "中 / EN";
+      updateNavIndicators();
+    }
+
+    document.getElementById("langToggle").addEventListener("click", () => {
+      applyLang(currentLang === "zh" ? "en" : "zh");
+    });
+    document.getElementById("footerLangLink").addEventListener("click", () => {
+      applyLang(currentLang === "zh" ? "en" : "zh");
+    });
+
+    // Toast
+    const toastEl = document.getElementById("toast");
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2800);
+    }
+
+    const LINKS = {
+      download: "./WinkUp_Setup.exe",
+      github: "https://github.com/HD-819/WinkUp"
+    };
+
+    document.querySelectorAll("[data-action]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const act = btn.getAttribute("data-action");
+        if (act === "download") {
+          showToast(i18n[currentLang].toastDownload);
+          const a = document.createElement("a");
+          a.href = LINKS.download;
+          a.download = "WinkUp_Setup.exe";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } else if (act === "github") {
+          window.open(LINKS.github, "_blank", "noopener,noreferrer");
+        }
+      });
+    });
+
+    // Lightbox modal (clones live demo / UI mockup cleanly)
+    const modal = document.getElementById("shotModal");
+    const modalTitle = document.getElementById("modalTitle");
+    const modalBody = document.getElementById("modalBody");
+    const modalClose = document.getElementById("modalClose");
+
+    document.querySelectorAll("[data-shot]").forEach((el) => {
+      const open = () => {
+        const id = el.getAttribute("data-shot");
+        const label = i18n[currentLang]["cap" + id];
+        modalTitle.textContent = label;
+        const sourceFrame = id === "1"
+          ? document.getElementById("heroDemoFrame")
+          : el.querySelector(".shot-frame");
+        modalBody.innerHTML = sourceFrame ? sourceFrame.innerHTML : "";
+        modal.classList.add("open");
+      };
+      el.addEventListener("click", open);
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          open();
+        }
+      });
+    });
+    modalClose.addEventListener("click", () => modal.classList.remove("open"));
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) modal.classList.remove("open");
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") modal.classList.remove("open");
+    });
+
+    // Sliding top nav underline + floating left rail indicator
+    const navLinks = Array.from(document.querySelectorAll(".nav-link"));
+    const railDots = Array.from(document.querySelectorAll(".rail-dot"));
+    const navIndicator = document.getElementById("navIndicator");
+    const railIndicator = document.getElementById("railIndicator");
+    const sections = navLinks.map((l) => document.getElementById(l.getAttribute("data-section"))).filter(Boolean);
+
+    function updateNavIndicators() {
+      const activeNav = document.querySelector(".nav-link.active");
+      if (activeNav && navIndicator) {
+        navIndicator.style.transform = `translateX(${activeNav.offsetLeft}px)`;
+        navIndicator.style.width = `${activeNav.offsetWidth}px`;
+      }
+      const activeDot = document.querySelector(".rail-dot.active");
+      if (activeDot && railIndicator) {
+        railIndicator.style.transform = `translateY(${activeDot.offsetTop}px)`;
+      }
+    }
+
+    function setActive(id) {
+      navLinks.forEach((l) => l.classList.toggle("active", l.getAttribute("data-section") === id));
+      railDots.forEach((d) => d.classList.toggle("active", d.getAttribute("data-section") === id));
+      updateNavIndicators();
+    }
+
+    [...navLinks, ...railDots].forEach((link) => {
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+        const id = link.getAttribute("data-section");
+        const target = document.getElementById(id);
+        if (target) {
+          setActive(id);
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      });
+    });
+
+    const progressBar = document.getElementById("scrollProgress");
+    function onScroll() {
+      const docH = document.documentElement.scrollHeight - window.innerHeight;
+      progressBar.style.width = `${docH > 0 ? Math.min(100, (window.scrollY / docH) * 100) : 0}%`;
+
+      let current = sections[0] ? sections[0].id : "top";
+      for (const sec of sections) {
+        if (sec.getBoundingClientRect().top <= 140) current = sec.id;
+      }
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24) {
+        current = sections[sections.length - 1].id;
+      }
+      setActive(current);
+    }
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", updateNavIndicators);
+
+    // Reveal animation
+    const revealEls = document.querySelectorAll(".reveal");
+    if ("IntersectionObserver" in window) {
+      const obs = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("visible");
+            obs.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0.08 });
+      revealEls.forEach((el) => obs.observe(el));
+    } else {
+      revealEls.forEach((el) => el.classList.add("visible"));
+    }
+
+    // Mouse-reactive 3D tilt cards
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduced) {
+      document.querySelectorAll(".tilt-card").forEach((card) => {
+        const isBanner = card.classList.contains("download-banner");
+        const maxTilt = isBanner ? 2 : 4.2;
+
+        card.addEventListener("pointermove", (e) => {
+          const rect = card.getBoundingClientRect();
+          const px = (e.clientX - rect.left) / rect.width;
+          const py = (e.clientY - rect.top) / rect.height;
+          const rotY = (px - 0.5) * maxTilt * 2;
+          const rotX = (0.5 - py) * maxTilt * 2;
+          card.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
+          card.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
+          card.style.transform = `perspective(1000px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg)`;
+        });
+
+        card.addEventListener("pointerleave", () => {
+          card.style.transform = "perspective(1000px) rotateX(0deg) rotateY(0deg)";
+        });
+      });
+    }
+
+    updateNavIndicators();
+    onScroll();
+  </script>
+</body>
+</html>
