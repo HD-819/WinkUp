@@ -1,7 +1,7 @@
 {
-    "version":  "1.3.9",
+    "version":  "1.3.10",
     "released_at":  "2026-12-29",
-    "notes":  "v1.3.9 更新：拔除查词卡顿 800ms 的三大核心阻塞——弹窗弹出期间不再在 UI 线程同步全量重绘控制台（改为延迟 750ms 合并刷新）；本地词典命中时跳过冗余「解析中…」中间帧一步直出；优化双击选词提交等待避免误落入 ARM64 跨进程慢速 UIA 路径。",
+    "notes":  "v1.3.10 更新：优化控制台默认启动窗口尺寸与比例，提升查词响应稳定性与流畅度。",
     "download_url":  "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
-    "sha256":  "7e491a331eb633b71ccec3108658092b34922b6f086da528a75bbcba1053119c"
+    "sha256":  "ecd2031061d9ba417f0241902727a8958ab64eabbafd2e1cc63310182e4d67ce"
 }

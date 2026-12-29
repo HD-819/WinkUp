@@ -28,7 +28,6 @@ struct AppConfig {
     // Privacy & Input behavior
     bool privacy_mode = false;       // Incognito + ask user before sending unmatched query online
     bool enter_to_translate = true;  // true: Enter=translate & Ctrl+Enter=newline; false: reverse
-    bool ultra_light_mode = false;   // Release popup WebView2 & caches while idle (keep minimal native hook only)
 
     // Screenshot OCR triggers & provider
     bool ocr_hotkey_enabled = true;

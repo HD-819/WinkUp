@@ -291,15 +291,25 @@ bool WebViewWindow::create_console(HINSTANCE hInst, const std::wstring& ui_dir,
     wc.lpszClassName = L"WinkUpConsoleClass";
     RegisterClassExW(&wc);
 
-    // Generous default console size, clamped to the primary work area
+    // Default console size scaled by system DPI (1094x692 logical, 1.58:1 ratio; 1641x1038 at 150% DPI)
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     int workW = work.right - work.left;
     int workH = work.bottom - work.top;
-    int w = 1240, h = 830;
+    UINT dpi = GetDpiForSystem();
+    if (dpi == 0) dpi = 96;
+    int w = MulDiv(1094, static_cast<int>(dpi), 96);
+    int h = MulDiv(692, static_cast<int>(dpi), 96);
     if (workW > 0 && workH > 0) {
-        if (w > workW - 80) w = workW - 80;
-        if (h > workH - 80) h = workH - 80;
+        int maxW = workW - 48;
+        int maxH = workH - 48;
+        if (maxW > 0 && maxH > 0 && (w > maxW || h > maxH)) {
+            double scaleW = static_cast<double>(maxW) / static_cast<double>(w);
+            double scaleH = static_cast<double>(maxH) / static_cast<double>(h);
+            double s = (scaleW < scaleH) ? scaleW : scaleH;
+            w = static_cast<int>(w * s);
+            h = static_cast<int>(h * s);
+        }
     }
     int x = work.left + (workW - w) / 2;
     int y = work.top + (workH - h) / 2;

@@ -36,7 +36,6 @@ constexpr UINT WM_APP_UPDATE_RESULT   = WM_APP + 205;
 constexpr UINT WM_APP_UPDATE_PROGRESS = WM_APP + 206;
 constexpr UINT WM_APP_INSTALLED_APPS  = WM_APP + 207;
 constexpr UINT_PTR TIMER_HOLD            = 1;
-constexpr UINT_PTR TIMER_IDLE_RELEASE    = 2;
 constexpr UINT_PTR TIMER_HOOK_WATCHDOG   = 3;
 constexpr UINT_PTR TIMER_CONSOLE_REFRESH = 4;
 
@@ -108,7 +107,6 @@ static json config_to_json(const AppConfig& c) {
         {"tts_source", c.tts_source},
         {"privacy_mode", c.privacy_mode},
         {"enter_to_translate", c.enter_to_translate},
-        {"ultra_light_mode", c.ultra_light_mode},
         {"ocr_hotkey_enabled", c.ocr_hotkey_enabled},
         {"ocr_hotkey", c.ocr_hotkey},
         {"ocr_chord_enabled", c.ocr_chord_enabled},
@@ -199,18 +197,12 @@ static void sync_popup_hook_state() {
 static void handle_popup_message(const std::string& raw);
 
 static void ensure_popup_created() {
-    if (g_app.msg_hwnd) KillTimer(g_app.msg_hwnd, TIMER_IDLE_RELEASE);
     if (!g_app.popup_win.is_created()) {
         g_app.popup_win.create_popup(
             g_app.hInst, g_app.ui_dir, g_app.wv_data_dir,
             handle_popup_message, g_app.config.acrylic_enabled);
         sync_popup_hook_state();
     }
-}
-
-static void schedule_ultra_light_release() {
-    if (!g_app.config.ultra_light_mode || !g_app.msg_hwnd) return;
-    SetTimer(g_app.msg_hwnd, TIMER_IDLE_RELEASE, 1500, nullptr);
 }
 
 static void copy_utf8_to_clipboard(const std::string& text) {
@@ -297,7 +289,6 @@ static void handle_popup_message(const std::string& raw) {
             g_app.popup_pinned = false;
             g_app.popup_win.hide();
             sync_popup_hook_state();
-            schedule_ultra_light_release();
         } else if (action == "resize") {
             int w = j.value("width", 372);
             int h = j.value("height", 280);
@@ -567,18 +558,6 @@ static void handle_console_message(const std::string& raw) {
             send_console_full_state();
         } else if (action == "hide_to_tray") {
             g_app.console_win.destroy();
-            if (g_app.config.ultra_light_mode) {
-                schedule_ultra_light_release();
-            }
-        } else if (action == "set_ultra_light_mode") {
-            g_app.config.ultra_light_mode = j.value("enabled", false);
-            g_app.storage.save_config(g_app.config);
-            if (g_app.config.ultra_light_mode) {
-                schedule_ultra_light_release();
-            } else {
-                ensure_popup_created();
-            }
-            send_console_full_state();
         } else if (action == "exit_app") {
             g_app.console_win.destroy();
             PostQuitMessage(0);
@@ -620,7 +599,6 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.tts_source = c.value("tts_source", g_app.config.tts_source);
             g_app.config.privacy_mode = c.value("privacy_mode", g_app.config.privacy_mode);
             g_app.config.enter_to_translate = c.value("enter_to_translate", g_app.config.enter_to_translate);
-            g_app.config.ultra_light_mode = c.value("ultra_light_mode", g_app.config.ultra_light_mode);
             g_app.config.ocr_hotkey_enabled = c.value("ocr_hotkey_enabled", g_app.config.ocr_hotkey_enabled);
             g_app.config.ocr_hotkey = c.value("ocr_hotkey", g_app.config.ocr_hotkey);
             g_app.config.ocr_chord_enabled = c.value("ocr_chord_enabled", g_app.config.ocr_chord_enabled);
@@ -1128,23 +1106,6 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
                 return 0;
             }
-            if (wp == TIMER_IDLE_RELEASE) {
-                KillTimer(hwnd, TIMER_IDLE_RELEASE);
-                if (g_app.config.ultra_light_mode && !g_app.popup_win.is_active()) {
-                    if (g_app.popup_win.is_created()) {
-                        g_app.popup_win.destroy();
-                        sync_popup_hook_state();
-                    }
-                    if (g_app.dict_mgr) g_app.dict_mgr->clear_cache();
-                    {
-                        std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                        g_app.cached_apps_json.clear();
-                    }
-                    // Do NOT call SetProcessWorkingSetSize(-1, -1): hard page-out of the hook thread
-                    // causes Windows to silently drop WH_MOUSE_LL/WH_KEYBOARD_LL on >300ms page-in stalls.
-                }
-                return 0;
-            }
             if (wp == TIMER_HOLD) {
                 // Still holding the button? Dragging (>3px) resets the dwell anchor & cancels any
                 // in-flight stability check; once stationary, verify selection is unchanged for 350ms.
@@ -1258,7 +1219,6 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (!g_app.popup_pinned) {
                 g_app.popup_win.hide();
                 sync_popup_hook_state();
-                schedule_ultra_light_release();
             }
             return 0;
 
@@ -1429,11 +1389,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     wcscpy_s(g_app.nid.szTip, L"WinkUp - 全局划词翻译");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
-    // Pre-create hidden lightweight popup window unless Ultra-Light standby mode is enabled
-    if (!g_app.config.ultra_light_mode) {
-        g_app.popup_win.create_popup(hInst, g_app.ui_dir, g_app.wv_data_dir, handle_popup_message,
-                                     g_app.config.acrylic_enabled);
-    }
+    // Pre-create hidden lightweight popup window so lookups appear immediately
+    g_app.popup_win.create_popup(hInst, g_app.ui_dir, g_app.wv_data_dir, handle_popup_message,
+                                 g_app.config.acrylic_enabled);
 
     // Install global mouse & keyboard hooks + lightweight 15s watchdog for silent OS unhook recovery
     input_hook::update_config(g_app.config);
@@ -1442,10 +1400,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     sync_popup_hook_state();
 
     // Warm up local SQLite dicts (mmap + index root), WinHTTP TLS pool, and UIA off the UI thread
-    if (!g_app.config.ultra_light_mode) {
-        g_app.dict_mgr->warm_up(g_app.config);
-        selection::warm_up();
-    }
+    g_app.dict_mgr->warm_up(g_app.config);
+    selection::warm_up();
 
     // Always open console window on app launch (no silent startup)
     open_console_window();
