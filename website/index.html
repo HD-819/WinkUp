@@ -333,12 +333,20 @@
     }
 
     .hero-title {
-      margin: 0 0 14px;
+      margin: 0 0 8px;
       font-size: 52px;
       font-weight: 800;
       letter-spacing: -0.03em;
       line-height: 1.05;
       color: var(--text);
+    }
+
+    .hero-subtitle {
+      margin: 0 0 16px;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--blue);
     }
 
     .hero-desc {
@@ -1295,8 +1303,9 @@
     <section class="hero reveal visible" id="top">
       <div>
         <h1 class="hero-title">WinkUp</h1>
+        <p class="hero-subtitle">Look up for Windows</p>
         <p class="hero-desc" data-i18n="heroDesc">
-          Windows 全局划词翻译与截图 OCR 工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>30 MB</strong>）。支持本地离线截图识别（松手即显检测中）、8 语种 77 万+ 离线词典与中译英双向翻译、隐私联网二次确认、弹窗个性化实时预览及 9 组自然语音路由。
+          Windows 全局划词翻译与截图 OCR 工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>30 MB</strong>）。支持本地离线截图识别、8 语种 77 万+ 离线词典与中译英双向翻译、隐私联网二次确认、弹窗个性化实时预览及 9 组自然语音路由。
         </p>
 
         <div class="hero-cta">
@@ -1401,7 +1410,7 @@
             </svg>
           </div>
           <h3 class="feature-title" data-i18n="f5Title">本地离线截图 OCR 识别</h3>
-          <p class="feature-body" data-i18n="f5Body">快捷键或左右鼠标键同时按下触发全屏暗幕框选，松手即刻弹出「检测中…」反馈；内置双三次放大、白边填充、暗黑自动反色与中英混排优先识别，可选拓展包按需安装，零云端上传。</p>
+          <p class="feature-body" data-i18n="f5Body">快捷键或左右鼠标键同时按下触发全屏暗幕框选，内置双三次放大、白边填充、暗黑自动反色与中英混排优先识别，可选拓展包按需安装，零云端上传。</p>
         </article>
         <article class="tilt-card feature-card">
           <div class="feature-icon">
@@ -1671,7 +1680,7 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <span data-i18n="footerText">WinkUp v1.1.1 · Windows 全局划词翻译与离线 OCR 工具（轻量化，常驻约 30 MB）</span>
+      <span data-i18n="footerText">WinkUp v1.1.1 - Look up for Windows</span>
       <button class="footer-lang" id="footerLangLink" type="button" data-i18n="footerLang">Switch to English</button>
     </div>
   </footer>
@@ -1699,7 +1708,7 @@
         navDict: "词典导入",
         navShots: "界面预览",
         navDownload: "下载",
-        heroDesc: "Windows 全局划词翻译与截图 OCR 工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>30 MB</strong>）。支持本地离线截图识别（松手即显检测中）、8 语种 77 万+ 离线词典与中译英双向翻译、隐私联网二次确认、弹窗个性化实时预览及 9 组自然语音路由。",
+        heroDesc: "Windows 全局划词翻译与截图 OCR 工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>30 MB</strong>）。支持本地离线截图识别、8 语种 77 万+ 离线词典与中译英双向翻译、隐私联网二次确认、弹窗个性化实时预览及 9 组自然语音路由。",
         btnDownload: "下载 Windows 安装包",
         btnGithub: "GitHub 仓库",
         m1: "单文件安装包 / 约 30 MB 常驻",
@@ -1711,7 +1720,7 @@
         f1Title: "轻量化，低内存占用",
         f1Body: "原生 C++20 打造，单文件安装包仅 1.43 MB；托盘常驻约 30 MB，控制台关闭即释放界面内存，历史记录默认前 20 条懒加载滚动无卡顿。",
         f5Title: "本地离线截图 OCR 识别",
-        f5Body: "快捷键或左右鼠标键同时按下触发全屏暗幕框选，松手即刻弹出「检测中…」反馈；内置双三次放大、白边填充、暗黑自动反色与中英混排优先识别，可选拓展包按需安装，零云端上传。",
+        f5Body: "快捷键或左右鼠标键同时按下触发全屏暗幕框选，内置双三次放大、白边填充、暗黑自动反色与中英混排优先识别，可选拓展包按需安装，零云端上传。",
         f2Title: "多语种离线词典 + 双向多源翻译",
         f2Body: "内置 77 万词 ECDICT、CC-CEDICT 汉英、Webster 及日韩德法西意离线词库一键下载；支持中译英双向翻译、词形还原与扫描 PDF 断词修复，集成国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。",
         f6Title: "隐私模式与高效输入翻译",
@@ -1747,21 +1756,21 @@
         dlVer: "v1.1.1",
         dlSize: "WinkUp_Setup.exe · 1.43 MB",
         dlLic: "MIT License",
-        footerText: "WinkUp v1.1.1 · Windows 全局划词翻译与离线 OCR 工具（轻量化，常驻约 30 MB）",
+        footerText: "WinkUp v1.1.1 - Look up for Windows",
         footerLang: "Switch to English",
         btnClose: "关闭",
         toastDownload: "正在开始下载 WinkUp_Setup.exe (v1.1.1)…",
         toastGithub: "正在打开 GitHub 仓库…"
       },
       en: {
-        title: "WinkUp — Lightweight Windows Global Lookup, Translator & Offline OCR",
+        title: "WinkUp — Look up for Windows",
         navTop: "Top",
         navFeatures: "Features",
         navTriggers: "Triggers",
-        navDict: "Downloads",
+        navDict: "Dictionary",
         navShots: "Preview",
         navDownload: "Download",
-        heroDesc: "Lightweight Windows global translator & offline screenshot OCR (~<strong>30 MB</strong> RAM). Instant OCR detection feedback, 8-language offline dicts & bidirectional ZH-EN translation, Privacy Mode confirmation, live personalization, and 9 natural TTS voices.",
+        heroDesc: "Lightweight Windows global translator & offline screenshot OCR (~<strong>30 MB</strong> RAM). Local offline OCR, 8-language offline dicts & bidirectional ZH-EN translation, Privacy Mode confirmation, live personalization, and 9 natural TTS voices.",
         btnDownload: "Download Windows Installer",
         btnGithub: "GitHub Repository",
         m1: "Single Installer / ~30 MB RAM",
@@ -1773,7 +1782,7 @@
         f1Title: "Lightweight & Low Memory",
         f1Body: "Built in native C++20 as a 1.43 MB single installer. Tray resident ~30 MB; console frees UI RAM on close, and history lazy-loads 20 items at a time for zero lag.",
         f5Title: "Local Offline Screenshot OCR",
-        f5Body: "Trigger via hotkey or Left+Right mouse chord to dim the screen and snip with instant \"Detecting...\" feedback. Includes bicubic upscaling, white padding, dark-mode auto-inversion & zh-Hans mixed CJK/EN recognition. Zero cloud upload.",
+        f5Body: "Trigger via hotkey or Left+Right mouse chord to dim the screen and snip locally offline. Includes bicubic upscaling, white padding, dark-mode auto-inversion & zh-Hans mixed CJK/EN recognition. Zero cloud upload.",
         f2Title: "8-Language Offline Dicts + Bidirectional Translation",
         f2Body: "One-click download 770k ECDICT, CC-CEDICT (ZH->EN), Webster, plus JA/KO/DE/FR/ES/IT offline dictionaries; full ZH<->EN translation, lemmatization & scanned PDF repair with CN direct, Google, DeepSeek, Qwen, Zhipu, OpenAI & DeepL.",
         f6Title: "Privacy Mode & Fast Input Translation",
@@ -1809,7 +1818,7 @@
         dlVer: "v1.1.1",
         dlSize: "WinkUp_Setup.exe · 1.43 MB",
         dlLic: "MIT License",
-        footerText: "WinkUp v1.1.1 · Lightweight Windows Global Lookup, Translator & Offline OCR (~30 MB RAM)",
+        footerText: "WinkUp v1.1.1 - Look up for Windows",
         footerLang: "切换为中文",
         btnClose: "Close",
         toastDownload: "Starting download: WinkUp_Setup.exe (v1.1.1)...",
@@ -1923,7 +1932,18 @@
       }
     }
 
-    function setActive(id) {
+    let currentActiveId = "top";
+    let navLockId = null;
+    let navLockTimer = null;
+
+    function unlockNavSpy() {
+      navLockId = null;
+      if (navLockTimer) { clearTimeout(navLockTimer); navLockTimer = null; }
+    }
+
+    function setActive(id, force) {
+      if (!force && id === currentActiveId) return;
+      currentActiveId = id;
       navLinks.forEach((l) => l.classList.toggle("active", l.getAttribute("data-section") === id));
       railDots.forEach((d) => d.classList.toggle("active", d.getAttribute("data-section") === id));
       updateNavIndicators();
@@ -1935,7 +1955,10 @@
         const id = link.getAttribute("data-section");
         const target = document.getElementById(id);
         if (target) {
-          setActive(id);
+          navLockId = id;
+          if (navLockTimer) clearTimeout(navLockTimer);
+          navLockTimer = setTimeout(unlockNavSpy, 900);
+          setActive(id, true);
           target.scrollIntoView({ behavior: "smooth", block: "start" });
         }
       });
@@ -1945,6 +1968,8 @@
     function onScroll() {
       const docH = document.documentElement.scrollHeight - window.innerHeight;
       progressBar.style.width = `${docH > 0 ? Math.min(100, (window.scrollY / docH) * 100) : 0}%`;
+
+      if (navLockId) return;
 
       let current = sections[0] ? sections[0].id : "top";
       for (const sec of sections) {
@@ -1957,6 +1982,9 @@
     }
 
     window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("scrollend", unlockNavSpy, { passive: true });
+    window.addEventListener("wheel", unlockNavSpy, { passive: true });
+    window.addEventListener("touchstart", unlockNavSpy, { passive: true });
     window.addEventListener("resize", updateNavIndicators);
 
     // Reveal animation
