@@ -141,6 +141,7 @@ AppConfig Storage::load_config() {
                     cfg.tts_source = j.value("tts_source", cfg.tts_source);
                     cfg.privacy_mode = j.value("privacy_mode", cfg.privacy_mode);
                     cfg.enter_to_translate = j.value("enter_to_translate", cfg.enter_to_translate);
+                    cfg.geek_mode = j.value("geek_mode", cfg.geek_mode);
                     cfg.ocr_hotkey_enabled = j.value("ocr_hotkey_enabled", cfg.ocr_hotkey_enabled);
                     cfg.ocr_hotkey = j.value("ocr_hotkey", cfg.ocr_hotkey);
                     cfg.ocr_chord_enabled = j.value("ocr_chord_enabled", cfg.ocr_chord_enabled);
@@ -190,6 +191,7 @@ bool Storage::save_config(const AppConfig& cfg) {
         {"tts_source", cfg.tts_source},
         {"privacy_mode", cfg.privacy_mode},
         {"enter_to_translate", cfg.enter_to_translate},
+        {"geek_mode", cfg.geek_mode},
         {"ocr_hotkey_enabled", cfg.ocr_hotkey_enabled},
         {"ocr_hotkey", cfg.ocr_hotkey},
         {"ocr_chord_enabled", cfg.ocr_chord_enabled},

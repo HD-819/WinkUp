@@ -43,6 +43,7 @@ constexpr UINT ID_TRAY_CONSOLE     = 1001;
 constexpr UINT ID_TRAY_INCOGNITO   = 1002;
 constexpr UINT ID_TRAY_PAUSE       = 1003;
 constexpr UINT ID_TRAY_EXIT        = 1004;
+constexpr UINT ID_TRAY_GEEK        = 1005;
 
 struct AppState {
     HINSTANCE hInst = nullptr;
@@ -108,6 +109,7 @@ static json config_to_json(const AppConfig& c) {
         {"tts_source", c.tts_source},
         {"privacy_mode", c.privacy_mode},
         {"enter_to_translate", c.enter_to_translate},
+        {"geek_mode", c.geek_mode},
         {"ocr_hotkey_enabled", c.ocr_hotkey_enabled},
         {"ocr_hotkey", c.ocr_hotkey},
         {"ocr_chord_enabled", c.ocr_chord_enabled},
@@ -147,10 +149,14 @@ static json catalog_to_json(const std::vector<DictCatalogItem>& list) {
 
 static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool pending_online = false, bool privacy_confirm = false) {
     json entries = json::array();
-    for (const auto& e : r.entries) {
+    size_t max_entries = cfg.geek_mode ? 1 : r.entries.size();
+    for (size_t i = 0; i < r.entries.size() && i < max_entries; ++i) {
+        const auto& e = r.entries[i];
         json exs = json::array();
-        for (const auto& ex : e.examples) {
-            exs.push_back({{"en", ex.en}, {"zh", ex.zh}});
+        if (!cfg.geek_mode) {
+            for (const auto& ex : e.examples) {
+                exs.push_back({{"en", ex.en}, {"zh", ex.zh}});
+            }
         }
         entries.push_back({
             {"dict_id", e.dict_id},
@@ -158,10 +164,10 @@ static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool p
             {"word", e.word},
             {"phonetic", e.phonetic},
             {"translation", e.translation},
-            {"definition", e.definition},
+            {"definition", (cfg.geek_mode && !e.translation.empty()) ? std::string() : e.definition},
             {"pos", e.pos},
-            {"tag", e.tag},
-            {"exchange", e.exchange},
+            {"tag", cfg.geek_mode ? std::string() : e.tag},
+            {"exchange", cfg.geek_mode ? std::string() : e.exchange},
             {"examples", exs},
             {"is_online", e.is_online}
         });
@@ -178,9 +184,10 @@ static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool p
         {"incognito", r.incognito},
         {"pending_online", pending_online},
         {"theme", cfg.theme},
-        {"acrylic_enabled", cfg.acrylic_enabled},
+        {"acrylic_enabled", cfg.acrylic_enabled && !cfg.geek_mode},
         {"font_size", cfg.font_size},
-        {"animations_enabled", cfg.animations_enabled},
+        {"animations_enabled", cfg.animations_enabled && !cfg.geek_mode},
+        {"geek_mode", cfg.geek_mode},
         {"tts_source", cfg.tts_source},
         {"region", cfg.region},
         {"ui_lang", cfg.ui_lang},
@@ -201,7 +208,7 @@ static void ensure_popup_created() {
     if (!g_app.popup_win.is_created()) {
         g_app.popup_win.create_popup(
             g_app.hInst, g_app.ui_dir, g_app.wv_data_dir,
-            handle_popup_message, g_app.config.acrylic_enabled);
+            handle_popup_message, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
         sync_popup_hook_state();
     }
 }
@@ -293,8 +300,8 @@ static void handle_popup_message(const std::string& raw) {
         } else if (action == "resize") {
             int w = j.value("width", 372);
             int h = j.value("height", 280);
-            if (w < 300) w = 300; if (w > 540) w = 540;
-            if (h < 140) h = 140; if (h > 560) h = 560;
+            if (w < 240) w = 240; if (w > 540) w = 540;
+            if (h < 56) h = 56; if (h > 560) h = 560;
             g_app.popup_win.resize_popup(w, h);
             sync_popup_hook_state();
         } else if (action == "set_pin") {
@@ -600,6 +607,7 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.tts_source = c.value("tts_source", g_app.config.tts_source);
             g_app.config.privacy_mode = c.value("privacy_mode", g_app.config.privacy_mode);
             g_app.config.enter_to_translate = c.value("enter_to_translate", g_app.config.enter_to_translate);
+            g_app.config.geek_mode = c.value("geek_mode", g_app.config.geek_mode);
             g_app.config.ocr_hotkey_enabled = c.value("ocr_hotkey_enabled", g_app.config.ocr_hotkey_enabled);
             g_app.config.ocr_hotkey = c.value("ocr_hotkey", g_app.config.ocr_hotkey);
             g_app.config.ocr_chord_enabled = c.value("ocr_chord_enabled", g_app.config.ocr_chord_enabled);
@@ -629,8 +637,22 @@ static void handle_console_message(const std::string& raw) {
                     dark = (val == 0);
                 }
             }
-            g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled);
+            g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
             g_app.console_win.apply_backdrop(dark, g_app.config.acrylic_enabled);
+            send_console_full_state();
+        } else if (action == "set_geek_mode") {
+            g_app.config.geek_mode = j.value("enabled", false);
+            g_app.storage.save_config(g_app.config);
+            bool dark = (g_app.config.theme == "dark");
+            if (g_app.config.theme == "auto") {
+                DWORD val = 1, sz = sizeof(val);
+                if (RegGetValueW(HKEY_CURRENT_USER,
+                    L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                    L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &val, &sz) == ERROR_SUCCESS) {
+                    dark = (val == 0);
+                }
+            }
+            g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
             send_console_full_state();
         } else if (action == "set_silent_on_close") {
             g_app.config.silent_on_close = j.value("enabled", true);
@@ -913,6 +935,11 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
         return;
     }
 
+    // In Geek Mode, skip Phase-2 online bilingual examples when local dicts already matched
+    if (cfg_copy.geek_mode && !resp.entries.empty() && !force_online) {
+        pending_online = false;
+    }
+
     const bool will_run_phase2 = pending_online && (force_online || !cfg_copy.privacy_mode);
     const bool waiting_pure_online = resp.entries.empty() && will_run_phase2;
     auto phase1_time = std::chrono::steady_clock::now();
@@ -1030,6 +1057,8 @@ static void show_tray_menu(HWND hwnd) {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, ID_TRAY_CONSOLE, L"打开 WinkUp 控制台...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (g_app.config.geek_mode ? MF_CHECKED : 0),
+                ID_TRAY_GEEK, L"极客模式 (极简低占用)");
     AppendMenuW(menu, MF_STRING | (g_app.config.incognito_mode ? MF_CHECKED : 0),
                 ID_TRAY_INCOGNITO, L"无痕查词模式 (不计入历史)");
     AppendMenuW(menu, MF_STRING | (g_app.paused ? MF_CHECKED : 0),
@@ -1059,6 +1088,22 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 case ID_TRAY_CONSOLE:
                     open_console_window();
                     break;
+                case ID_TRAY_GEEK: {
+                    g_app.config.geek_mode = !g_app.config.geek_mode;
+                    g_app.storage.save_config(g_app.config);
+                    bool dark = (g_app.config.theme == "dark");
+                    if (g_app.config.theme == "auto") {
+                        DWORD val = 1, sz = sizeof(val);
+                        if (RegGetValueW(HKEY_CURRENT_USER,
+                            L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                            L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &val, &sz) == ERROR_SUCCESS) {
+                            dark = (val == 0);
+                        }
+                    }
+                    g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
+                    send_console_full_state();
+                    break;
+                }
                 case ID_TRAY_INCOGNITO:
                     g_app.config.incognito_mode = !g_app.config.incognito_mode;
                     g_app.storage.save_config(g_app.config);
@@ -1244,7 +1289,10 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (!payload.empty()) {
                 ensure_popup_created();
                 if (!g_app.popup_pinned || !g_app.popup_win.is_visible()) {
-                    g_app.popup_win.show_popup_near(pt, 372, 280, g_app.config.animations_enabled);
+                    int init_w = g_app.config.geek_mode ? 308 : 372;
+                    int init_h = g_app.config.geek_mode ? 96 : 280;
+                    bool anim = g_app.config.animations_enabled && !g_app.config.geek_mode;
+                    g_app.popup_win.show_popup_near(pt, init_w, init_h, anim);
                 }
                 g_app.popup_win.post_json(payload);
                 sync_popup_hook_state();
@@ -1403,7 +1451,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
 
     // Pre-create hidden lightweight popup window so lookups appear immediately
     g_app.popup_win.create_popup(hInst, g_app.ui_dir, g_app.wv_data_dir, handle_popup_message,
-                                 g_app.config.acrylic_enabled);
+                                 g_app.config.acrylic_enabled && !g_app.config.geek_mode);
 
     // Install global mouse & keyboard hooks + lightweight 15s watchdog for silent OS unhook recovery
     input_hook::update_config(g_app.config);

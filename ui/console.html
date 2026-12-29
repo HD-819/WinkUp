@@ -803,8 +803,9 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn" id="toggleIncognitoBtn" title="开启后本次会话不记录查询历史">无痕模式：关</button>
             <button class="btn" id="togglePrivacyBtn" title="在无痕基础上，本地词典未命中时先询问，点击确认后才发送至在线服务器">隐私模式：关</button>
+            <button class="btn" id="toggleGeekBtn" title="极简模式：仅显示词头、音标与核心释义，关闭毛玻璃与动画并跳过例句联网，降低内存与 GPU 占用">极客模式：关</button>
           </div>
-          <span style="font-size:12px;color:var(--text-sec);" id="privacyHintText">隐私模式开启后，未命中本地词典时绝不自动联网发送文本</span>
+          <span style="font-size:12px;color:var(--text-sec);" id="privacyHintText">隐私模式未命中不自动联网 · 极客模式仅显核心释义并降低占用</span>
         </div>
       </div>
       <div id="translateResult"></div>
@@ -1765,6 +1766,13 @@ document.getElementById('togglePrivacyBtn').onclick = () => {
   post({ action: 'set_privacy_flags', incognito_mode: nextPriv ? true : !!c.incognito_mode, privacy_mode: nextPriv });
 };
 
+document.getElementById('toggleGeekBtn').onclick = () => {
+  const c = state.config || {};
+  const next = !c.geek_mode;
+  post({ action: 'set_geek_mode', enabled: next });
+  showToast(next ? '极客模式已开启：仅显核心释义，已关闭动画与毛玻璃以降低占用' : '极客模式已关闭：恢复完整卡片显示');
+};
+
 document.getElementById('translateInput').addEventListener('keydown', (e) => {
   const enterSends = (state.config && state.config.enter_to_translate !== false);
   if (e.key === 'Enter' && !e.isComposing) {
@@ -2435,10 +2443,15 @@ function renderConfig() {
   syncEnterPrompt();
   const incBtn = document.getElementById('toggleIncognitoBtn');
   const privBtn = document.getElementById('togglePrivacyBtn');
+  const geekBtn = document.getElementById('toggleGeekBtn');
   incBtn.textContent = '无痕模式：' + (c.incognito_mode ? '开' : '关');
   incBtn.classList.toggle('primary', !!c.incognito_mode);
   privBtn.textContent = '隐私模式：' + (c.privacy_mode ? '开' : '关');
   privBtn.classList.toggle('primary', !!c.privacy_mode);
+  if (geekBtn) {
+    geekBtn.textContent = '极客模式：' + (c.geek_mode ? '开' : '关');
+    geekBtn.classList.toggle('primary', !!c.geek_mode);
+  }
 
   loadPersonalizeFromConfig(c.popup_style_json);
 
@@ -2787,6 +2800,7 @@ document.getElementById('saveCfgBtn').onclick = () => {
       ocr_api_key: document.getElementById('cfg_ocr_api_key').value.trim(),
       privacy_mode: !!(state.config && state.config.privacy_mode),
       enter_to_translate: document.getElementById('enterTranslateChk').checked,
+      geek_mode: !!(state.config && state.config.geek_mode),
       popup_style_json: JSON.stringify(collectPersonalizeStyle()),
       incognito_mode: document.getElementById('cfg_incognito').checked,
       ui_lang: document.getElementById('cfg_ui_lang').value,
@@ -3008,6 +3022,9 @@ const EN_DICT = {
   '无痕模式：开': 'Incognito: On',
   '隐私模式：关': 'Privacy: Off',
   '隐私模式：开': 'Privacy: On',
+  '极客模式：关': 'Geek Mode: Off',
+  '极客模式：开': 'Geek Mode: On',
+  '隐私模式未命中不自动联网 · 极客模式仅显核心释义并降低占用': 'Privacy blocks auto-upload · Geek Mode shows core sense only with lower overhead',
   '隐私模式开启后，未命中本地词典时绝不自动联网发送文本': 'In Privacy Mode, unmatched queries are never sent online without your click',
   '开始输入翻译': 'Start Translating',
   '支持英译中与中译英': 'EN <-> ZH Bidirectional',

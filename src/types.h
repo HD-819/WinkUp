@@ -28,6 +28,7 @@ struct AppConfig {
     // Privacy & Input behavior
     bool privacy_mode = false;       // Incognito + ask user before sending unmatched query online
     bool enter_to_translate = true;  // true: Enter=translate & Ctrl+Enter=newline; false: reverse
+    bool geek_mode = false;          // Minimalist low-overhead mode (core sense only, no glass/anim/online examples)
 
     // Screenshot OCR triggers & provider
     bool ocr_hotkey_enabled = true;

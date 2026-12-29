@@ -471,6 +471,41 @@
   html.layout-relaxed .summary-row,
   html.layout-relaxed .detail-group { line-height: 1.72; }
 
+  /* ===== Geek Mode: Ultra-minimal, crisp, low-overhead ===== */
+  html.geek-mode .card {
+    border-radius: 8px;
+    box-shadow: 0 0 0 1px var(--outer-border);
+    background: var(--solid-bg);
+    transition: none !important;
+    transform: none !important;
+  }
+  html.geek-mode .top-section { padding: 8px 11px 9px; }
+  html.geek-mode .word {
+    font-family: "Cascadia Mono", "Consolas", "SF Mono", "Segoe UI Variable Text", monospace;
+    font-size: calc(13px * var(--fs));
+    letter-spacing: -0.01em;
+  }
+  html.geek-mode .word.sentence {
+    font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif;
+    font-size: calc(10.5px * var(--fs));
+    -webkit-line-clamp: 1;
+  }
+  html.geek-mode .phonetic {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: calc(10px * var(--fs));
+  }
+  html.geek-mode .summary-list { margin-top: 4px; gap: 2px; }
+  html.geek-mode .summary-row { font-size: calc(11.2px * var(--fs)); line-height: 1.42; }
+  html.geek-mode .hairline,
+  html.geek-mode .detail-section,
+  html.geek-mode .note-bar,
+  html.geek-mode .footer,
+  html.geek-mode #pinBtn,
+  html.geek-mode #speakBtn,
+  html.geek-mode #ttsWrap { display: none !important; }
+  #geekCopyBtn { display: none; }
+  html.geek-mode #geekCopyBtn { display: inline-flex; }
+
   .err-msg { color: var(--text-sec); font-size: calc(12px * var(--fs)); padding: 4px 0; }
   .loading-msg {
     display: inline-flex;
@@ -685,6 +720,9 @@
         </span>
       </div>
       <div class="win-actions">
+        <button class="icon-btn" id="geekCopyBtn" title="复制译文">
+          <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
         <button class="icon-btn" id="pinBtn" title="固定窗口（固定后可拖动）">
           <svg viewBox="0 0 24 24"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
         </button>
@@ -839,6 +877,7 @@ function applyPopupStaticLang() {
   document.getElementById('pinBtn').title = pt('pinTitle');
   document.getElementById('closeBtn').title = pt('closeTitle');
   document.getElementById('copyBtn').title = pt('copyTitle');
+  document.getElementById('geekCopyBtn').title = pt('copyTitle');
   document.getElementById('consoleBtn').title = pt('consoleTitle');
   document.getElementById('speakBtn').title = pt('speakTitle');
   document.getElementById('ttsSwitchBtn').title = pt('ttsTitle');
@@ -919,6 +958,9 @@ function applyPersonalization(rawJson) {
 }
 
 function desiredWidth() {
+  if (currentData && currentData.geek_mode) {
+    return (!currentData.is_word && (currentData.query || '').length > 28) ? 380 : 308;
+  }
   if (customStyle && customStyle.width) {
     return Math.min(520, Math.max(280, Number(customStyle.width)));
   }
@@ -929,6 +971,11 @@ function resizeToFit() {
   // Measure synchronously: requestAnimationFrame can be throttled while the popup is occluded
   // or hidden (animations disabled), which would leave the window without its final geometry.
   const topH = document.querySelector('.top-section').offsetHeight;
+  if (currentData && currentData.geek_mode) {
+    const h = Math.min(360, Math.max(58, Math.ceil(topH + 4)));
+    post({ action: 'resize', width: desiredWidth(), height: h });
+    return;
+  }
   const lineH = document.getElementById('hairline').style.display === 'none' ? 0 : 1;
   const detEl = document.getElementById('detailSection');
   let detH = 0;
@@ -1049,6 +1096,48 @@ function renderEntry() {
   }
 
   const e = currentData.entries[activeTabIdx] || currentData.entries[0];
+
+  // Geek Mode: ultra-minimal output (word + phonetic + core translation only)
+  if (currentData.geek_mode) {
+    if (currentData.is_word && e.phonetic) {
+      phoneticText.textContent = `/${e.phonetic}/`;
+      phoneticText.style.display = 'inline';
+    } else {
+      phoneticText.style.display = 'none';
+    }
+    hairline.style.display = 'none';
+    detailSection.style.display = 'none';
+
+    if (!currentData.is_word) {
+      const row = document.createElement('div');
+      row.className = 'sentence-trans';
+      row.textContent = e.translation || e.definition || '';
+      summaryList.appendChild(row);
+    } else {
+      const parsed = parsePosLines(e.translation || '');
+      const coreItems = parsed.length > 0
+        ? parsed.slice(0, 3)
+        : (e.definition ? [{ pos: '', text: e.definition.split('\n')[0] }] : []);
+      coreItems.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'summary-row';
+        if (item.pos) {
+          const b = document.createElement('span');
+          b.className = 'pos-badge';
+          b.textContent = item.pos;
+          row.appendChild(b);
+        }
+        const t = document.createElement('span');
+        t.className = 'summary-text';
+        t.textContent = item.text;
+        row.appendChild(t);
+        summaryList.appendChild(row);
+      });
+    }
+    resizeToFit();
+    return;
+  }
+
   const allowTts = customStyle.show_tts !== false;
   document.getElementById('ttsWrap').style.display = allowTts ? 'inline-flex' : 'none';
   updateTtsChip();
@@ -1215,8 +1304,10 @@ function applyDisplaySettings(data) {
   const scale = (fontSize / 11.2);
   html.style.setProperty('--fs', scale.toFixed(3));
   html.style.setProperty('--fs-ui', Math.min(scale, 1.45).toFixed(3));
-  html.classList.toggle('no-anim', data.animations_enabled === false);
-  html.classList.toggle('solid-bg', data.acrylic_enabled === false);
+  const geek = !!data.geek_mode;
+  html.classList.toggle('geek-mode', geek);
+  html.classList.toggle('no-anim', geek || data.animations_enabled === false);
+  html.classList.toggle('solid-bg', geek || data.acrylic_enabled === false);
 }
 
 function renderResult(data) {
@@ -1334,6 +1425,7 @@ document.getElementById('closeBtn').onclick = () => {
   stopPronunciation();
   post({ action: 'close' });
 };
+document.getElementById('geekCopyBtn').onclick = () => document.getElementById('copyBtn').click();
 document.getElementById('consoleBtn').onclick = () => post({ action: 'open_console' });
 
 document.getElementById('pinBtn').onclick = () => {
