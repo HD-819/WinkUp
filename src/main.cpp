@@ -35,9 +35,10 @@ constexpr UINT WM_APP_LOOKUP_UPDATE   = WM_APP + 204;
 constexpr UINT WM_APP_UPDATE_RESULT   = WM_APP + 205;
 constexpr UINT WM_APP_UPDATE_PROGRESS = WM_APP + 206;
 constexpr UINT WM_APP_INSTALLED_APPS  = WM_APP + 207;
-constexpr UINT_PTR TIMER_HOLD          = 1;
-constexpr UINT_PTR TIMER_IDLE_RELEASE  = 2;
-constexpr UINT_PTR TIMER_HOOK_WATCHDOG = 3;
+constexpr UINT_PTR TIMER_HOLD            = 1;
+constexpr UINT_PTR TIMER_IDLE_RELEASE    = 2;
+constexpr UINT_PTR TIMER_HOOK_WATCHDOG   = 3;
+constexpr UINT_PTR TIMER_CONSOLE_REFRESH = 4;
 
 constexpr UINT ID_TRAY_CONSOLE     = 1001;
 constexpr UINT ID_TRAY_INCOGNITO   = 1002;
@@ -912,23 +913,10 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
         cfg_copy.preferred_source = "online";
     }
 
-    if (show_loading_first) {
-        LookupResponse loading_resp;
-        loading_resp.query = utf::normalize_pdf_text(text);
-        loading_resp.is_word = utf::is_single_word(loading_resp.query);
-        loading_resp.incognito = cfg_copy.incognito_mode;
-        json lj = lookup_to_json(loading_resp, cfg_copy, true, false);
-        lj["loading_text"] = force_online ? "正在请求在线翻译…" : "解析中…";
-        {
-            std::lock_guard<std::mutex> lk(g_app.pending_mu);
-            g_app.pending_popup_json = dump_json(lj);
-        }
-        bool in_place = (force_online || reuse_open_popup) && g_app.popup_win.is_active();
-        PostMessageW(g_app.msg_hwnd, in_place ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
-                     static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
-    }
-
-    // Phase 1: local dictionaries first.
+    // Phase 1: check local SQLite dicts first (< 1ms with mmap).
+    // If local dicts hit immediately, emit the real result directly in ONE shot (skipping the
+    // redundant "解析中…" frame and extra WebView2 DOM reflow). Only show "解析中…" first when
+    // local lookup misses and we genuinely need to wait for the network.
     bool pending_online = false;
     auto resp = g_app.dict_mgr->lookup(text, cfg_copy, !cfg_copy.incognito_mode, &pending_online);
     if (seq != g_app.lookup_seq.load()) return;
@@ -940,7 +928,9 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
             std::lock_guard<std::mutex> lk(g_app.pending_mu);
             g_app.pending_popup_json = dump_json(lookup_to_json(resp, cfg_copy, false, /*privacy_confirm=*/true));
         }
-        PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
+        bool in_place = reuse_open_popup && g_app.popup_win.is_active();
+        PostMessageW(g_app.msg_hwnd, in_place ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
+                     static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
         return;
     }
 
@@ -948,14 +938,26 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
     const bool waiting_pure_online = resp.entries.empty() && will_run_phase2;
     auto phase1_time = std::chrono::steady_clock::now();
 
-    // Always emit Phase 1 if not force_online OR if Phase 2 will not run (e.g. LRU cache hit),
-    // otherwise the popup would stay on "正在请求在线翻译…".
-    if (!force_online || !will_run_phase2) {
+    if (waiting_pure_online && show_loading_first) {
+        // Local dict missed -> show loading card immediately while online request runs
+        json lj = lookup_to_json(resp, cfg_copy, true, false);
+        lj["loading_text"] = force_online ? "正在请求在线翻译…" : "解析中…";
+        {
+            std::lock_guard<std::mutex> lk(g_app.pending_mu);
+            g_app.pending_popup_json = dump_json(lj);
+        }
+        bool in_place = (force_online || reuse_open_popup) && g_app.popup_win.is_active();
+        PostMessageW(g_app.msg_hwnd, in_place ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
+                     static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+    } else if (!force_online || !will_run_phase2) {
+        // Local dict hit (or cache hit) -> pop up the complete result directly in one shot
         {
             std::lock_guard<std::mutex> lk(g_app.pending_mu);
             g_app.pending_popup_json = dump_json(lookup_to_json(resp, cfg_copy, will_run_phase2, false));
         }
-        PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
+        bool in_place = reuse_open_popup && g_app.popup_win.is_active();
+        PostMessageW(g_app.msg_hwnd, in_place ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
+                     static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
     }
 
     // Phase 2: fetch online translation / bilingual examples
@@ -966,8 +968,8 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
             while (seq == g_app.lookup_seq.load()) {
                 auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - phase1_time).count();
-                if (elapsed >= 180) break;
-                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                if (elapsed >= 120) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
             }
             if (seq != g_app.lookup_seq.load()) return;
         }
@@ -1104,6 +1106,11 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return TRUE;
 
         case WM_TIMER:
+            if (wp == TIMER_CONSOLE_REFRESH) {
+                KillTimer(hwnd, TIMER_CONSOLE_REFRESH);
+                if (g_app.console_win.is_created()) send_console_full_state();
+                return 0;
+            }
             if (wp == TIMER_HOOK_WATCHDOG) {
                 // Detect if Windows silently unhooked WH_MOUSE_LL/WH_KEYBOARD_LL (e.g. after UAC, lock, or spike):
                 // compare OS last user input time against our hook's last callback timestamp.
@@ -1269,8 +1276,9 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 }
                 g_app.popup_win.post_json(payload);
                 sync_popup_hook_state();
+                // Defer console refresh so popup reveal gets 100% of UI & WebView2 frame budget
                 if (g_app.console_win.is_created()) {
-                    send_console_full_state();
+                    SetTimer(hwnd, TIMER_CONSOLE_REFRESH, 750, nullptr);
                 }
             }
             return 0;
@@ -1285,7 +1293,9 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (!payload.empty() && g_app.popup_win.is_active()) {
                 g_app.popup_win.post_json(payload);
                 sync_popup_hook_state();
-                if (g_app.console_win.is_created()) send_console_full_state();
+                if (g_app.console_win.is_created()) {
+                    SetTimer(hwnd, TIMER_CONSOLE_REFRESH, 750, nullptr);
+                }
             }
             return 0;
         }

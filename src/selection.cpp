@@ -229,7 +229,9 @@ std::string capture_word_at(POINT cursor_pt) {
     clicks[2].type = INPUT_MOUSE; clicks[2].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
     clicks[3].type = INPUT_MOUSE; clicks[3].mi.dwFlags = MOUSEEVENTF_LEFTUP;
     SendInput(4, clicks, sizeof(INPUT));
-    std::this_thread::sleep_for(std::chrono::milliseconds(26));
+    // Give target app (especially PDFium / ARM64 browsers) enough time to commit double-click selection
+    // before Ctrl+C so we don't fall back to slow cross-process UIA.
+    std::this_thread::sleep_for(std::chrono::milliseconds(45));
 
     std::string word = try_clipboard_fallback();
     if (!word.empty()) return word;

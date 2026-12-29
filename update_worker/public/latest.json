@@ -1,7 +1,7 @@
 {
-    "version":  "1.3.8",
+    "version":  "1.3.9",
     "released_at":  "2026-12-29",
-    "notes":  "v1.3.8 更新：底层全面加速首次查词响应——离线词典启用 256MB SQLite mmap 零拷贝映射并在启动后后台预热 B-Tree 索引；网络层改用持久 WinHTTP HTTP/2 Keep-Alive 会话池并提前完成 DNS + TLS 握手预热；弹窗预热字体字形缓存。",
+    "notes":  "v1.3.9 更新：拔除查词卡顿 800ms 的三大核心阻塞——弹窗弹出期间不再在 UI 线程同步全量重绘控制台（改为延迟 750ms 合并刷新）；本地词典命中时跳过冗余「解析中…」中间帧一步直出；优化双击选词提交等待避免误落入 ARM64 跨进程慢速 UIA 路径。",
     "download_url":  "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
-    "sha256":  "9bd084cf05ea1a005e574a63b38ea6ff1364b3821511d8a7abe5a351cfffca1e"
+    "sha256":  "7e491a331eb633b71ccec3108658092b34922b6f086da528a75bbcba1053119c"
 }
