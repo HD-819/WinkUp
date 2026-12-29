@@ -100,7 +100,7 @@ if (-not $exe) { throw "RapidOcrOnnx.exe not found after extraction" }
         }
 
         const char* run_ps = R"PS(
-# WINKUP_OCR_RAPIDOCR_V1
+# WINKUP_OCR_RAPIDOCR_V2
 param([Parameter(Mandatory=$true)][string]$ImagePath)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -110,7 +110,6 @@ $exePath = (Get-Content -Raw (Join-Path $baseDir "exe_path.txt")).Trim()
 $modDir  = Join-Path $baseDir "models"
 $threads = [Math]::Min(4, [Environment]::ProcessorCount)
 
-$prevEnc = [Console]::OutputEncoding
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $exePath
 $psi.WorkingDirectory = (Split-Path -Parent $exePath)
@@ -125,19 +124,30 @@ $proc = [System.Diagnostics.Process]::Start($psi)
 $rawOut = $proc.StandardOutput.ReadToEnd()
 $proc.WaitForExit(20000) | Out-Null
 
-# Extract recognized lines between =====End detect===== and FullDetectTime
-$lines = $rawOut -split "`r?`n"
-$capture = $false
-$result = @()
-foreach ($ln in $lines) {
-    if ($ln -match '^=====End detect=====') { $capture = $true; continue }
-    if ($capture) {
-        if ($ln -match '^FullDetectTime\(' -or $ln -match '^-----') { break }
-        $t = $ln.Trim()
-        if ($t) { $result += $t }
-    }
+# RapidOcrOnnx writes clean UTF-8 text to <image>-result.txt and prints it AFTER FullDetectTime(...)
+$resTxt = "$ImagePath-result.txt"
+$resImg = "$ImagePath-result.jpg"
+$finalText = ""
+if (Test-Path $resTxt) {
+    $finalText = ([IO.File]::ReadAllText($resTxt, [Text.UTF8Encoding]::new($false))).Trim()
+    Remove-Item -Force $resTxt -ErrorAction SilentlyContinue
 }
-[Console]::Out.Write(($result -join "`n").Trim())
+if (Test-Path $resImg) { Remove-Item -Force $resImg -ErrorAction SilentlyContinue }
+
+if (-not $finalText) {
+    $lines = $rawOut -split "`r?`n"
+    $afterTime = $false
+    $result = @()
+    foreach ($ln in $lines) {
+        if ($ln -match '^FullDetectTime\(') { $afterTime = $true; continue }
+        if ($afterTime) {
+            $t = $ln.Trim()
+            if ($t) { $result += $t }
+        }
+    }
+    $finalText = ($result -join "`n").Trim()
+}
+[Console]::Out.Write($finalText)
 )PS";
         std::ofstream out(script_path_for("rapidocr"), std::ios::binary);
         if (!out.is_open()) { status_out = "写入 RapidOCR 启动脚本失败"; return false; }
@@ -502,6 +512,57 @@ static std::string run_ocr_on_file(const std::wstring& img_path, const AppConfig
         if (head.find("WINKUP_OCR_V2") == std::string::npos) {
             std::string dummy;
             install_pack(dummy, "winrt");
+        }
+    } else if (prov == "rapidocr") {
+        // Auto-upgrade legacy v1 RapidOCR script without re-downloading models
+        std::ifstream chk(script_path_for("rapidocr"), std::ios::binary);
+        std::string head(64, '\0');
+        chk.read(head.data(), 64);
+        if (head.find("WINKUP_OCR_RAPIDOCR_V2") == std::string::npos) {
+            std::ofstream out(script_path_for("rapidocr"), std::ios::binary);
+            if (out.is_open()) {
+                out << R"PS(
+# WINKUP_OCR_RAPIDOCR_V2
+param([Parameter(Mandatory=$true)][string]$ImagePath)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$baseDir = Join-Path $PSScriptRoot "rapidocr"
+$exePath = (Get-Content -Raw (Join-Path $baseDir "exe_path.txt")).Trim()
+$modDir  = Join-Path $baseDir "models"
+$threads = [Math]::Min(4, [Environment]::ProcessorCount)
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $exePath
+$psi.WorkingDirectory = (Split-Path -Parent $exePath)
+$psi.Arguments = "--models `"$modDir`" --det ch_PP-OCRv4_det_infer.onnx --cls ch_ppocr_mobile_v2.0_cls_infer.onnx --rec ch_PP-OCRv4_rec_infer.onnx --keys ppocr_keys_v1.txt --image `"$ImagePath`" --numThread $threads --padding 40 --maxSideLen 1280 --boxScoreThresh 0.5 --boxThresh 0.3 --unClipRatio 1.6 --doAngle 1 --mostAngle 1 --GPU -1"
+$psi.UseShellExecute = $false
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+$psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+$psi.CreateNoWindow = $true
+$proc = [System.Diagnostics.Process]::Start($psi)
+$rawOut = $proc.StandardOutput.ReadToEnd()
+$proc.WaitForExit(20000) | Out-Null
+$resTxt = "$ImagePath-result.txt"
+$resImg = "$ImagePath-result.jpg"
+$finalText = ""
+if (Test-Path $resTxt) {
+    $finalText = ([IO.File]::ReadAllText($resTxt, [Text.UTF8Encoding]::new($false))).Trim()
+    Remove-Item -Force $resTxt -ErrorAction SilentlyContinue
+}
+if (Test-Path $resImg) { Remove-Item -Force $resImg -ErrorAction SilentlyContinue }
+if (-not $finalText) {
+    $lines = $rawOut -split "`r?`n"
+    $afterTime = $false
+    $result = @()
+    foreach ($ln in $lines) {
+        if ($ln -match '^FullDetectTime\(') { $afterTime = $true; continue }
+        if ($afterTime) { $t = $ln.Trim(); if ($t) { $result += $t } }
+    }
+    $finalText = ($result -join "`n").Trim()
+}
+[Console]::Out.Write($finalText)
+)PS";
+            }
         }
     }
 

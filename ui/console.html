@@ -613,6 +613,43 @@
 
   .empty { text-align: center; padding: 48px 16px; color: var(--text-sec); font-size: 13px; }
 
+  .focus-apps-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    max-height: 230px;
+    overflow-y: auto;
+    padding: 4px 2px 2px;
+    margin-top: 8px;
+  }
+  .focus-apps-grid::-webkit-scrollbar { width: 5px; }
+  .focus-apps-grid::-webkit-scrollbar-thumb { background: var(--hover-bg); border-radius: 99px; }
+  .focus-app-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--input-bg);
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.14s ease, border-color 0.14s ease;
+  }
+  .focus-app-item:hover { background: var(--card-strong); }
+  .focus-app-item.checked { background: var(--accent-soft); border-color: var(--accent); }
+  .focus-app-icon {
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    flex-shrink: 0;
+    object-fit: contain;
+    background: rgba(128,128,128,0.10);
+  }
+  .focus-app-meta { flex: 1; min-width: 0; }
+  .focus-app-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .focus-app-proc { font-size: 10.8px; color: var(--text-sec); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
   .toast {
     position: fixed;
     right: 20px;
@@ -1079,12 +1116,22 @@
           <div class="setting-label">模型名称 (OpenAI 兼容)</div>
           <input class="text-input" id="cfg_api_model" style="width:220px;" placeholder="gpt-4o-mini">
         </div>
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">应用黑名单</div>
-            <div class="setting-sub">英文逗号分隔进程名，在这些应用内自动静默</div>
-          </div>
-          <input class="text-input" id="cfg_blacklist" style="width:280px;" placeholder="Photoshop.exe, cs2.exe">
+      </div>
+
+      <div class="card setting-group">
+        <h3>专注模式（免打扰应用）</h3>
+        <div class="setting-sub" style="margin-bottom:10px;">在以下勾选的软件内自动静默，不触发划词翻译与快捷键</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <input class="search-input" id="focusAppSearch" style="flex:1;min-width:160px;" placeholder="搜索已安装软件或进程名...">
+          <button type="button" class="btn" id="toggleManualProcBtn">软件不在列表？</button>
+          <button type="button" class="btn" id="refreshFocusAppsBtn">刷新列表</button>
+        </div>
+        <div id="manualProcWrap" style="display:none;margin-top:8px;padding:9px 10px;border-radius:9px;background:var(--input-bg);border:1px solid var(--border);gap:8px;align-items:center;flex-wrap:wrap;">
+          <input class="text-input" id="manualProcInput" style="flex:1;min-width:180px;height:30px;" placeholder="输入进程名称，例如 Photoshop.exe 或 cs2.exe">
+          <button type="button" class="btn primary" id="addManualProcBtn" style="height:30px;">添加进程</button>
+        </div>
+        <div id="focusAppsList" class="focus-apps-grid">
+          <div style="grid-column:1/-1;font-size:12.5px;color:var(--text-sec);padding:14px 4px;">正在扫描已安装应用列表…</div>
         </div>
       </div>
 
@@ -1417,8 +1464,14 @@ function setPersonalizeDirty(flag) {
 }
 
 // Background lookups refresh the full state; never overwrite settings the user is still editing.
-document.getElementById('page-settings').addEventListener('input', () => setSettingsDirty(true));
-document.getElementById('page-settings').addEventListener('change', () => setSettingsDirty(true));
+document.getElementById('page-settings').addEventListener('input', (e) => {
+  if (e.target && (e.target.id === 'focusAppSearch' || e.target.id === 'manualProcInput')) return;
+  setSettingsDirty(true);
+});
+document.getElementById('page-settings').addEventListener('change', (e) => {
+  if (e.target && (e.target.id === 'focusAppSearch' || e.target.id === 'manualProcInput')) return;
+  setSettingsDirty(true);
+});
 
 let confirmPendingAction = null;
 function openConfirmModal(title, message, onConfirm) {
@@ -2393,7 +2446,12 @@ function renderConfig() {
   document.getElementById('cfg_api_endpoint').value = c.api_endpoint || '';
   document.getElementById('cfg_api_key').value = c.api_key || '';
   document.getElementById('cfg_api_model').value = c.api_model || 'gpt-4o-mini';
-  document.getElementById('cfg_blacklist').value = (c.blacklist || []).join(', ');
+  focusSelectedSet = new Set((c.blacklist || []).map(x => String(x || '').trim()).filter(Boolean));
+  renderFocusApps();
+  if (!installedAppsLoaded) {
+    installedAppsLoaded = true;
+    post({ action: 'list_installed_apps', force: false });
+  }
   if (c.onboarding_done === false && !window._obOpenedOnce) {
     window._obOpenedOnce = true;
     openOnboarding(c.region || 'cn', c.online_engine || '');
@@ -2520,6 +2578,101 @@ document.getElementById('cfg_font_size').oninput = (e) => {
   document.getElementById('fontSizeVal').textContent = e.target.value + ' px';
 };
 
+/* ===================== 专注模式（已安装应用图标列表 + 手动进程） ===================== */
+let installedApps = [];
+let installedAppsLoaded = false;
+let focusSelectedSet = new Set();
+
+function renderFocusApps() {
+  const box = document.getElementById('focusAppsList');
+  if (!box) return;
+  const q = (document.getElementById('focusAppSearch').value || '').trim().toLowerCase();
+
+  // Merge scanned apps with manually-added custom processes not present in scanned list
+  const knownLower = new Set(installedApps.map(a => (a.proc || '').toLowerCase()));
+  const merged = [];
+  focusSelectedSet.forEach(proc => {
+    if (!knownLower.has(proc.toLowerCase())) {
+      merged.push({ name: proc, proc, icon: '', custom: true });
+    }
+  });
+  installedApps.forEach(a => merged.push(a));
+
+  const isSelected = (proc) => {
+    const low = (proc || '').toLowerCase();
+    for (const s of focusSelectedSet) { if (s.toLowerCase() === low) return true; }
+    return false;
+  };
+  const toggleProc = (proc) => {
+    const low = (proc || '').toLowerCase();
+    let removed = false;
+    for (const s of Array.from(focusSelectedSet)) {
+      if (s.toLowerCase() === low) { focusSelectedSet.delete(s); removed = true; }
+    }
+    if (!removed) focusSelectedSet.add(proc);
+    setSettingsDirty(true);
+    renderFocusApps();
+  };
+
+  const filtered = merged.filter(a => !q || (a.name || '').toLowerCase().includes(q) || (a.proc || '').toLowerCase().includes(q));
+  // Selected apps stay at the top for quick review
+  filtered.sort((a, b) => {
+    const sa = isSelected(a.proc) ? 1 : 0;
+    const sb = isSelected(b.proc) ? 1 : 0;
+    if (sa !== sb) return sb - sa;
+    return (a.name || '').localeCompare(b.name || '');
+  });
+
+  box.innerHTML = '';
+  if (!filtered.length) {
+    box.innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:var(--text-sec);padding:12px 4px;">未找到匹配的软件，可点击「软件不在列表？」手动输入进程名。</div>';
+    return;
+  }
+
+  const fallbackSvg = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23888" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/></svg>');
+  filtered.forEach(app => {
+    const checked = isSelected(app.proc);
+    const item = document.createElement('label');
+    item.className = 'focus-app-item' + (checked ? ' checked' : '');
+    item.innerHTML = `
+      <input type="checkbox" ${checked ? 'checked' : ''} style="accent-color:var(--accent);flex-shrink:0;">
+      <img class="focus-app-icon" src="${app.icon || fallbackSvg}" alt="">
+      <div class="focus-app-meta">
+        <div class="focus-app-name" title="${escapeHtml(app.name)}">${escapeHtml(app.name)}</div>
+        <div class="focus-app-proc" title="${escapeHtml(app.proc)}">${escapeHtml(app.proc)}</div>
+      </div>`;
+    item.querySelector('input').onchange = () => toggleProc(app.proc);
+    box.appendChild(item);
+  });
+}
+
+document.getElementById('focusAppSearch').oninput = renderFocusApps;
+document.getElementById('refreshFocusAppsBtn').onclick = () => {
+  document.getElementById('focusAppsList').innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:var(--text-sec);padding:14px 4px;">正在重新扫描已安装应用列表…</div>';
+  post({ action: 'list_installed_apps', force: true });
+};
+document.getElementById('toggleManualProcBtn').onclick = () => {
+  const wrap = document.getElementById('manualProcWrap');
+  const open = wrap.style.display === 'none';
+  wrap.style.display = open ? 'flex' : 'none';
+  if (open) document.getElementById('manualProcInput').focus();
+};
+function addManualFocusProc() {
+  const inp = document.getElementById('manualProcInput');
+  let v = (inp.value || '').trim();
+  if (!v) { showToast('请输入进程名称'); inp.focus(); return; }
+  if (!/\.exe$/i.test(v)) v += '.exe';
+  focusSelectedSet.add(v);
+  inp.value = '';
+  setSettingsDirty(true);
+  renderFocusApps();
+  showToast('已添加至专注模式列表，别忘了保存设置');
+}
+document.getElementById('addManualProcBtn').onclick = addManualFocusProc;
+document.getElementById('manualProcInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addManualFocusProc(); }
+});
+
 /* ===================== 检查更新 ===================== */
 let latestUpdateInfo = null;
 
@@ -2603,8 +2756,7 @@ document.getElementById('modalExitBtn').onclick = () => {
 };
 
 document.getElementById('saveCfgBtn').onclick = () => {
-  const bl = document.getElementById('cfg_blacklist').value
-    .split(',').map(s => s.trim()).filter(Boolean);
+  const bl = Array.from(focusSelectedSet);
   setSettingsDirty(false);
   post({
     action: 'save_config',
@@ -2913,6 +3065,11 @@ const EN_DICT = {
   '模型名称 (OpenAI 兼容)': 'Model Name (OpenAI-compatible)',
   '应用黑名单': 'App Blacklist',
   '英文逗号分隔进程名，在这些应用内自动静默': 'Comma-separated process names where WinkUp stays silent',
+  '专注模式（免打扰应用）': 'Focus Mode (Do-Not-Disturb Apps)',
+  '在以下勾选的软件内自动静默，不触发划词翻译与快捷键': 'Stay silent and disable lookup triggers inside checked apps',
+  '软件不在列表？': 'App not listed?',
+  '刷新列表': 'Refresh',
+  '添加进程': 'Add Process',
   '关于与软件更新': 'About & Updates',
   '启动时自动静默检查更新，更新源：update.winkup.funcdle.win': 'Silent check on startup · Source: update.winkup.funcdle.win',
   '检查更新': 'Check Updates',
@@ -3072,6 +3229,9 @@ if (window.chrome && window.chrome.webview) {
         renderDicts();
       }
       if (msg.done) showToast(msg.ok ? '词典安装完成' : msg.status);
+    } else if (msg.type === 'installed_apps') {
+      installedApps = msg.apps || [];
+      renderFocusApps();
     } else if (msg.type === 'update_result') {
       if (msg.ok && msg.has_update) {
         latestUpdateInfo = msg;

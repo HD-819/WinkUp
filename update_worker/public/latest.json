@@ -1,7 +1,7 @@
 {
-    "version":  "1.3.1",
+    "version":  "1.3.2",
     "released_at":  "2026-12-29",
-    "notes":  "v1.3.1 更新：新增免费开源本地离线 RapidOCR (PP-OCRv4 Mobile ~24MB) 拓展包；触发方式改造为分页切换并带启用状态灯；设置页与个性化页的保存悬浮栏仅在修改配置后自动显现。",
+    "notes":  "v1.3.2 更新：修复 RapidOCR PP-OCRv4 输出解析（自动热升级无需重下模型）；原「应用黑名单」全面升级为「专注模式」，支持自动读取已安装软件图标与名称直接勾选，并提供「软件不在列表？」手动输入进程名入口。",
     "download_url":  "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
-    "sha256":  "cbe6a5ba61cb2353871ab12d4c861f7230fda3cdb840194e35dcbcbdc1d708fe"
+    "sha256":  "d1f28c55e754dac84fb53be3f4b94a9ab16658d86d2785e727fae8159206087c"
 }

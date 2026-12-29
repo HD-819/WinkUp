@@ -34,6 +34,7 @@ constexpr UINT WM_APP_INPUT_DONE      = WM_APP + 203;
 constexpr UINT WM_APP_LOOKUP_UPDATE   = WM_APP + 204;
 constexpr UINT WM_APP_UPDATE_RESULT   = WM_APP + 205;
 constexpr UINT WM_APP_UPDATE_PROGRESS = WM_APP + 206;
+constexpr UINT WM_APP_INSTALLED_APPS  = WM_APP + 207;
 constexpr UINT_PTR TIMER_HOLD      = 1;
 
 constexpr UINT ID_TRAY_CONSOLE     = 1001;
@@ -70,6 +71,8 @@ struct AppState {
     std::string pending_input_json;
     std::string pending_update_json;
     std::string pending_update_prog_json;
+    std::string pending_apps_json;
+    std::string cached_apps_json;
     std::atomic<bool> update_busy{false};
 };
 
@@ -414,6 +417,124 @@ static void start_update_download(const std::string& url, const std::string& sha
     }).detach();
 }
 
+static void scan_installed_apps_async(bool force_refresh) {
+    if (!force_refresh) {
+        std::lock_guard<std::mutex> lk(g_app.pending_mu);
+        if (!g_app.cached_apps_json.empty()) {
+            g_app.pending_apps_json = g_app.cached_apps_json;
+            PostMessageW(g_app.msg_hwnd, WM_APP_INSTALLED_APPS, 0, 0);
+            return;
+        }
+    }
+    std::thread([]() {
+        const char* ps_code = R"PS(
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Drawing
+
+$map = @{}
+function Add-App($name, $exePath) {
+    if (-not $exePath) { return }
+    $p = $exePath.Trim().Trim('"')
+    if ($p -match '^([^,]+\.exe)') { $p = $Matches[1].Trim('"') }
+    if (-not ($p -match '\.exe$')) { return }
+    if (-not (Test-Path -LiteralPath $p)) { return }
+    $proc = [IO.Path]::GetFileName($p)
+    $low = $proc.ToLowerInvariant()
+    if ($low -match '^(unins|uninstall|setup|install|update|updater|crash|helper|winkup)') { return }
+    if ($map.ContainsKey($low)) { return }
+    $disp = if ($name) { $name.Trim() } else { [IO.Path]::GetFileNameWithoutExtension($p) }
+    $iconB64 = ""
+    try {
+        $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($p)
+        if ($ico) {
+            $bmp = New-Object System.Drawing.Bitmap(20, 20)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.DrawIcon($ico, (New-Object System.Drawing.Rectangle(0, 0, 20, 20)))
+            $g.Dispose()
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            $iconB64 = "data:image/png;base64," + [Convert]::ToBase64String($ms.ToArray())
+            $ms.Dispose(); $bmp.Dispose(); $ico.Dispose()
+        }
+    } catch {}
+    $map[$low] = [ordered]@{ name = $disp; proc = $proc; icon = $iconB64 }
+}
+
+# 1. Running windowed apps first
+Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Path } | ForEach-Object {
+    $desc = $_.MainModule.FileVersionInfo.FileDescription
+    Add-App $(if ($desc) { $desc } else { $_.ProcessName }) $_.Path
+}
+
+# 2. Installed desktop apps from Uninstall registry hives
+$hives = @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+foreach ($h in $hives) {
+    Get-ItemProperty $h | Where-Object { $_.DisplayName } | ForEach-Object {
+        $exe = $_.DisplayIcon
+        if (-not $exe -and $_.InstallLocation -and (Test-Path $_.InstallLocation)) {
+            $cand = Get-ChildItem -LiteralPath $_.InstallLocation -Filter '*.exe' -File | Where-Object { $_.Name -notmatch 'unins|setup|update' } | Select-Object -First 1
+            if ($cand) { $exe = $cand.FullName }
+        }
+        Add-App $_.DisplayName $exe
+    }
+}
+
+$list = $map.Values | Sort-Object { $_.name } | Select-Object -First 160
+$out = @{ type = "installed_apps"; apps = @($list) } | ConvertTo-Json -Depth 4 -Compress
+[Console]::Out.Write($out)
+)PS";
+        wchar_t td[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, td);
+        std::wstring ps_path = std::wstring(td) + L"winkup_scan_apps.ps1";
+        {
+            std::ofstream fout(ps_path, std::ios::binary);
+            if (!fout.is_open()) return;
+            fout << ps_code;
+        }
+        SECURITY_ATTRIBUTES sa{}; sa.nLength = sizeof(sa); sa.bInheritHandle = TRUE;
+        HANDLE hRead = nullptr, hWrite = nullptr;
+        if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return;
+        SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+
+        std::wstring cmd = L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + ps_path + L"\"";
+        STARTUPINFOW si{}; si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+        si.wShowWindow = SW_HIDE;
+        si.hStdOutput = hWrite;
+        si.hStdError = hWrite;
+
+        PROCESS_INFORMATION pi{};
+        std::string output;
+        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(hWrite);
+            char buf[8192];
+            DWORD rd = 0;
+            while (ReadFile(hRead, buf, sizeof(buf), &rd, nullptr) && rd > 0) output.append(buf, rd);
+            WaitForSingleObject(pi.hProcess, 15000);
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+        } else {
+            CloseHandle(hWrite);
+        }
+        CloseHandle(hRead);
+        DeleteFileW(ps_path.c_str());
+
+        output = utf::trim(output);
+        if (!output.empty() && output.front() == '{') {
+            std::lock_guard<std::mutex> lk(g_app.pending_mu);
+            g_app.cached_apps_json = output;
+            g_app.pending_apps_json = output;
+            PostMessageW(g_app.msg_hwnd, WM_APP_INSTALLED_APPS, 0, 0);
+        }
+    }).detach();
+}
+
 static void handle_console_message(const std::string& raw) {
     try {
         auto j = json::parse(raw);
@@ -712,6 +833,8 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.ui_lang = (lang == "en") ? "en" : "zh";
             g_app.storage.save_config(g_app.config);
             send_console_full_state();
+        } else if (action == "list_installed_apps") {
+            scan_installed_apps_async(j.value("force", false));
         } else if (action == "check_update") {
             start_update_check(false);
         } else if (action == "download_update") {
@@ -1122,6 +1245,18 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (wp == 1) {
                 // Installer launched successfully; exit current instance so files can be replaced cleanly
                 PostQuitMessage(0);
+            }
+            return 0;
+        }
+
+        case WM_APP_INSTALLED_APPS: {
+            std::string payload;
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                payload = g_app.pending_apps_json;
+            }
+            if (g_app.console_win.is_created() && !payload.empty()) {
+                g_app.console_win.post_json(payload);
             }
             return 0;
         }
