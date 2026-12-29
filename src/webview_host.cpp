@@ -119,18 +119,23 @@ LRESULT CALLBACK WebViewWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
 LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_ERASEBKGND:
-            if (is_popup_) return 1;
-            break;
-        case WM_PAINT:
-            if (is_popup_) {
-                PAINTSTRUCT ps{};
-                HDC hdc = BeginPaint(hwnd, &ps);
-                // Pure black (0x00000000) = full alpha transparency beneath Acrylic & WebView2
+            return 1;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            if (is_popup_ || acrylic_) {
+                // Pure black (0x00000000) exposes native DWM Mica/Acrylic seamlessly during resize
                 FillRect(hdc, &ps.rcPaint, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
-                EndPaint(hwnd, &ps);
-                return 0;
+            } else {
+                // Match console.html --solid-bg exactly when glass is disabled
+                COLORREF bg = dark_ ? RGB(25, 25, 29) : RGB(243, 245, 248);
+                HBRUSH br = CreateSolidBrush(bg);
+                FillRect(hdc, &ps.rcPaint, br);
+                DeleteObject(br);
             }
-            break;
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
         case WM_APP_VSYNC_TICK:
             if (is_popup_ && animating_.load()) {
                 LARGE_INTEGER now{};
@@ -191,7 +196,13 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_SIZE:
-            if (!animating_.load()) sync_bounds();
+            if (!animating_.load()) {
+                sync_bounds();
+                if (!is_popup_) {
+                    if (controller_) controller_->NotifyParentWindowPositionChanged();
+                    InvalidateRect(hwnd_, nullptr, FALSE);
+                }
+            }
             return 0;
         case WM_MOUSEACTIVATE:
             if (is_popup_) return MA_NOACTIVATE;
@@ -263,7 +274,7 @@ bool WebViewWindow::create_console(HINSTANCE hInst, const std::wstring& ui_dir,
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
-    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.style = 0;
     wc.lpfnWndProc = WebViewWindow::wnd_proc;
     wc.hInstance = hInst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -306,6 +317,8 @@ bool WebViewWindow::create_console(HINSTANCE hInst, const std::wstring& ui_dir,
 
 void WebViewWindow::apply_backdrop(bool dark, bool acrylic) {
     if (!hwnd_) return;
+    dark_ = dark;
+    acrylic_ = acrylic;
     BOOL use_dark = dark ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd_, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &use_dark, sizeof(use_dark));
 
@@ -349,6 +362,7 @@ void WebViewWindow::apply_backdrop(bool dark, bool acrylic) {
         DWORD backdrop = acrylic ? 2 /* DWMSBT_MAINWINDOW (Mica) */ : 1 /* DWMSBT_NONE */;
         DwmSetWindowAttribute(hwnd_, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop));
     }
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void WebViewWindow::init_webview(const std::wstring& ui_dir, const std::wstring& user_data_dir, const std::wstring& page) {

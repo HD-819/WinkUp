@@ -71,6 +71,76 @@ void DictManager::init_builtin_catalog() {
             "builtin://cs-glossary",
             "0.1 MB",
             0, false, true, 5, false, 0, ""
+        },
+        {
+            "cc-cedict-zh-en",
+            "CC-CEDICT 汉英开源词典 (12万+词·中译英)",
+            "权威开源汉英词典，支持简体/繁体中文词汇离线查询拼音与精准英文释义，按需下载。",
+            "ZH -> EN",
+            "cedict_gz",
+            "https://www.mdbg.net/chinese/export/cedict/cedict_1_0_ts_utf-8_mdbg.txt.gz",
+            "4.2 MB",
+            0, false, true, 15, false, 0, ""
+        },
+        {
+            "freedict-ja-en",
+            "FreeDict 日语离线词典 (JA -> EN)",
+            "开源日语双语离线词库，支持日文假名与汉字词汇离线查询英文释义，按需下载。",
+            "JA -> EN",
+            "freedict_tei_xz",
+            "https://download.freedict.org/dictionaries/jpn-eng/0.1/freedict-jpn-eng-0.1.src.tar.xz",
+            "5.9 MB",
+            0, false, true, 40, false, 0, ""
+        },
+        {
+            "kengdic-ko-en",
+            "Kengdic 韩语离线词典 (10万+词)",
+            "开源韩英离线词库，收录 10 万+韩语词汇及汉字词对照与英文释义，按需下载。",
+            "KO -> EN",
+            "kengdic_tsv",
+            "https://raw.githubusercontent.com/garfieldnate/kengdic/master/kengdic.tsv",
+            "11.1 MB",
+            0, false, true, 45, false, 0, ""
+        },
+        {
+            "freedict-de-en",
+            "FreeDict 德语离线词典 (DE -> EN)",
+            "开源德英离线词典，含音标与多义项对照，适合德语文献离线划词，按需下载。",
+            "DE -> EN",
+            "freedict_tei_xz",
+            "https://download.freedict.org/dictionaries/deu-eng/1.9-fd1/freedict-deu-eng-1.9-fd1.src.tar.xz",
+            "13.5 MB",
+            0, false, true, 50, false, 0, ""
+        },
+        {
+            "freedict-fr-en",
+            "FreeDict 法语离线词典 (FR -> EN)",
+            "开源法英离线词典，支持法语常用词离线查询，按需下载。",
+            "FR -> EN",
+            "freedict_tei_xz",
+            "https://download.freedict.org/dictionaries/fra-eng/0.4.1/freedict-fra-eng-0.4.1.src.tar.xz",
+            "1.2 MB",
+            0, false, true, 55, false, 0, ""
+        },
+        {
+            "freedict-es-en",
+            "FreeDict 西班牙语离线词典 (ES -> EN)",
+            "开源西英离线词典，支持西班牙语常用词汇离线查询，按需下载。",
+            "ES -> EN",
+            "freedict_tei_xz",
+            "https://download.freedict.org/dictionaries/spa-eng/0.3.1/freedict-spa-eng-0.3.1.src.tar.xz",
+            "0.4 MB",
+            0, false, true, 60, false, 0, ""
+        },
+        {
+            "freedict-it-en",
+            "FreeDict 意大利语离线词典 (IT -> EN)",
+            "开源意英离线词典，支持意大利语基础词汇离线查询，按需下载。",
+            "IT -> EN",
+            "freedict_tei_xz",
+            "https://download.freedict.org/dictionaries/ita-eng/0.2/freedict-ita-eng-0.2.src.tar.xz",
+            "0.1 MB",
+            0, false, true, 65, false, 0, ""
         }
     };
 }
@@ -308,6 +378,251 @@ bool DictManager::build_from_webster_json(const std::string& json_path, const st
     sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_word ON stardict(word COLLATE NOCASE);", nullptr, nullptr, nullptr);
     sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
     sqlite3_close(db);
+    return count_out > 0;
+}
+
+bool DictManager::build_from_cedict_gz(const std::string& gz_path, const std::string& out_db, int& count_out) {
+    count_out = 0;
+    fs::path tmp_txt = utf::to_wide(gz_path + ".txt");
+    // Decompress .gz using Windows built-in PowerShell .NET GZipStream
+    std::wstring ps = L"powershell.exe -NoProfile -NonInteractive -Command \"$in=[IO.File]::OpenRead('"
+        + utf::to_wide(gz_path) + L"'); $gz=New-Object IO.Compression.GZipStream($in,[IO.Compression.CompressionMode]::Decompress); "
+        L"$out=[IO.File]::Create('" + tmp_txt.wstring() + L"'); $gz.CopyTo($out); $out.Close(); $gz.Close(); $in.Close()\"";
+    STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(nullptr, ps.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 60000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+
+    std::ifstream in(tmp_txt, std::ios::binary);
+    if (!in.is_open()) return false;
+
+    std::error_code ec;
+    fs::remove(utf::to_wide(out_db), ec);
+
+    sqlite3* db = nullptr;
+    if (sqlite3_open(out_db.c_str(), &db) != SQLITE_OK) { in.close(); fs::remove(tmp_txt, ec); return false; }
+    if (!init_dict_sqlite_schema(db)) { sqlite3_close(db); in.close(); fs::remove(tmp_txt, ec); return false; }
+
+    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    sqlite3_stmt* stmt = nullptr;
+    const char* ins = "INSERT INTO stardict(word, phonetic, definition, translation, pos, tag, exchange) VALUES(?, ?, '', ?, '', 'zh-en', '');";
+    if (sqlite3_prepare_v2(db, ins, -1, &stmt, nullptr) != SQLITE_OK) {
+        sqlite3_close(db); in.close(); fs::remove(tmp_txt, ec); return false;
+    }
+
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        // Format: Traditional Simplified [pin1 yin1] /def1/def2/
+        size_t sp1 = line.find(' ');
+        if (sp1 == std::string::npos) continue;
+        size_t sp2 = line.find(' ', sp1 + 1);
+        if (sp2 == std::string::npos) continue;
+        size_t lb = line.find('[', sp2);
+        size_t rb = line.find(']', lb == std::string::npos ? sp2 : lb);
+        size_t sl = line.find('/', rb == std::string::npos ? sp2 : rb);
+        if (lb == std::string::npos || rb == std::string::npos || sl == std::string::npos) continue;
+
+        std::string trad = line.substr(0, sp1);
+        std::string simp = line.substr(sp1 + 1, sp2 - sp1 - 1);
+        std::string pinyin = line.substr(lb + 1, rb - lb - 1);
+        std::string defs = line.substr(sl + 1);
+        if (!defs.empty() && defs.back() == '/') defs.pop_back();
+        // Replace '/' with "; " for clean readable English senses
+        std::string clean_defs;
+        clean_defs.reserve(defs.size());
+        for (char c : defs) {
+            if (c == '/') clean_defs += "; ";
+            else clean_defs.push_back(c);
+        }
+
+        auto insert_word = [&](const std::string& w) {
+            sqlite3_reset(stmt);
+            sqlite3_bind_text(stmt, 1, w.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 2, pinyin.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 3, clean_defs.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(stmt) == SQLITE_DONE) ++count_out;
+        };
+        insert_word(simp);
+        if (trad != simp) insert_word(trad);
+    }
+
+    sqlite3_finalize(stmt);
+    sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_word ON stardict(word COLLATE NOCASE);", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+    in.close();
+    fs::remove(tmp_txt, ec);
+    return count_out > 0;
+}
+
+bool DictManager::build_from_kengdic_tsv(const std::string& tsv_path, const std::string& out_db, int& count_out) {
+    count_out = 0;
+    std::ifstream in(utf::to_wide(tsv_path), std::ios::binary);
+    if (!in.is_open()) return false;
+
+    std::error_code ec;
+    fs::remove(utf::to_wide(out_db), ec);
+
+    sqlite3* db = nullptr;
+    if (sqlite3_open(out_db.c_str(), &db) != SQLITE_OK) return false;
+    if (!init_dict_sqlite_schema(db)) { sqlite3_close(db); return false; }
+
+    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    sqlite3_stmt* stmt = nullptr;
+    const char* ins = "INSERT INTO stardict(word, phonetic, definition, translation, pos, tag, exchange) VALUES(?, ?, '', ?, '', 'ko-en', '');";
+    if (sqlite3_prepare_v2(db, ins, -1, &stmt, nullptr) != SQLITE_OK) { sqlite3_close(db); return false; }
+
+    std::string line;
+    bool first = true;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (first) { first = false; if (line.rfind("id\t", 0) == 0) continue; }
+        std::vector<std::string> cols;
+        size_t start = 0;
+        while (true) {
+            size_t tab = line.find('\t', start);
+            if (tab == std::string::npos) { cols.push_back(line.substr(start)); break; }
+            cols.push_back(line.substr(start, tab - start));
+            start = tab + 1;
+        }
+        if (cols.size() < 4) continue;
+        std::string surface = utf::trim(cols[1]);
+        std::string hanja = utf::trim(cols[2]);
+        std::string gloss = utf::trim(cols[3]);
+        if (surface.empty() || gloss.empty()) continue;
+        if (hanja == "NULL") hanja.clear();
+
+        sqlite3_reset(stmt);
+        sqlite3_bind_text(stmt, 1, surface.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 2, hanja.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 3, gloss.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt) == SQLITE_DONE) ++count_out;
+    }
+
+    sqlite3_finalize(stmt);
+    sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_word ON stardict(word COLLATE NOCASE);", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+    return count_out > 0;
+}
+
+static std::string extract_xml_tag_text(const std::string& block, const std::string& tag, size_t from_pos, size_t& next_pos) {
+    std::string open = "<" + tag;
+    size_t p = block.find(open, from_pos);
+    if (p == std::string::npos) return {};
+    size_t gt = block.find('>', p + open.size());
+    if (gt == std::string::npos) return {};
+    std::string close = "</" + tag + ">";
+    size_t end = block.find(close, gt + 1);
+    if (end == std::string::npos) return {};
+    next_pos = end + close.size();
+    std::string raw = block.substr(gt + 1, end - gt - 1);
+    // Strip any nested tags
+    std::string out;
+    out.reserve(raw.size());
+    bool in_tag = false;
+    for (char c : raw) {
+        if (c == '<') in_tag = true;
+        else if (c == '>') in_tag = false;
+        else if (!in_tag) out.push_back(c);
+    }
+    return utf::trim(out);
+}
+
+bool DictManager::build_from_freedict_tei_xz(const std::string& xz_path, const std::string& out_db, int& count_out) {
+    count_out = 0;
+    fs::path ext_dir = utf::data_dir() / L"dicts" / (L"tmp_tei_" + std::to_wstring(GetTickCount64()));
+    std::error_code ec;
+    fs::create_directories(ext_dir, ec);
+
+    std::wstring cmd = L"tar -xf \"" + utf::to_wide(xz_path) + L"\" -C \"" + ext_dir.wstring() + L"\"";
+    STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 90000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+
+    fs::path tei_file;
+    for (const auto& entry : fs::recursive_directory_iterator(ext_dir, ec)) {
+        auto ext = utf::to_lower(utf::to_utf8(entry.path().extension().wstring()));
+        if (ext == ".tei" || ext == ".xml") {
+            tei_file = entry.path();
+            break;
+        }
+    }
+    if (tei_file.empty()) { fs::remove_all(ext_dir, ec); return false; }
+
+    std::ifstream in(tei_file, std::ios::binary);
+    if (!in.is_open()) { fs::remove_all(ext_dir, ec); return false; }
+
+    fs::remove(utf::to_wide(out_db), ec);
+    sqlite3* db = nullptr;
+    if (sqlite3_open(out_db.c_str(), &db) != SQLITE_OK) { in.close(); fs::remove_all(ext_dir, ec); return false; }
+    if (!init_dict_sqlite_schema(db)) { sqlite3_close(db); in.close(); fs::remove_all(ext_dir, ec); return false; }
+
+    sqlite3_exec(db, "BEGIN TRANSACTION;", nullptr, nullptr, nullptr);
+    sqlite3_stmt* stmt = nullptr;
+    const char* ins = "INSERT INTO stardict(word, phonetic, definition, translation, pos, tag, exchange) VALUES(?, ?, '', ?, '', 'freedict', '');";
+    if (sqlite3_prepare_v2(db, ins, -1, &stmt, nullptr) != SQLITE_OK) {
+        sqlite3_close(db); in.close(); fs::remove_all(ext_dir, ec); return false;
+    }
+
+    std::string line, entry_buf;
+    bool in_entry = false;
+    while (std::getline(in, line)) {
+        if (!in_entry) {
+            if (line.find("<entry") != std::string::npos) {
+                in_entry = true;
+                entry_buf = line;
+            }
+        } else {
+            entry_buf += "\n";
+            entry_buf += line;
+        }
+        if (in_entry && line.find("</entry>") != std::string::npos) {
+            in_entry = false;
+            size_t pos = 0;
+            std::string orth = extract_xml_tag_text(entry_buf, "orth", 0, pos);
+            size_t p2 = 0;
+            std::string pron = extract_xml_tag_text(entry_buf, "pron", 0, p2);
+            std::string trans;
+            size_t qp = 0;
+            int qcount = 0;
+            while (qcount < 6) {
+                std::string q = extract_xml_tag_text(entry_buf, "quote", qp, qp);
+                if (q.empty()) break;
+                if (!trans.empty()) trans += "; ";
+                trans += q;
+                ++qcount;
+            }
+            if (trans.empty()) {
+                size_t dp = 0;
+                trans = extract_xml_tag_text(entry_buf, "def", 0, dp);
+            }
+            if (!orth.empty() && !trans.empty()) {
+                sqlite3_reset(stmt);
+                sqlite3_bind_text(stmt, 1, orth.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(stmt, 2, pron.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(stmt, 3, trans.c_str(), -1, SQLITE_TRANSIENT);
+                if (sqlite3_step(stmt) == SQLITE_DONE) ++count_out;
+            }
+            entry_buf.clear();
+        }
+    }
+
+    sqlite3_finalize(stmt);
+    sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS idx_word ON stardict(word COLLATE NOCASE);", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+    in.close();
+    fs::remove_all(ext_dir, ec);
     return count_out > 0;
 }
 
@@ -594,6 +909,15 @@ bool DictManager::start_download(const std::string& dict_id, ProgressCallback cb
                 } else if (target.format == "webster_json") {
                     ok = build_from_webster_json(tmp_file, out_db, count);
                     if (!ok) err = "解析 JSON 词典失败";
+                } else if (target.format == "cedict_gz") {
+                    ok = build_from_cedict_gz(tmp_file, out_db, count);
+                    if (!ok) err = "解析汉英词典失败";
+                } else if (target.format == "kengdic_tsv") {
+                    ok = build_from_kengdic_tsv(tmp_file, out_db, count);
+                    if (!ok) err = "解析韩语词典失败";
+                } else if (target.format == "freedict_tei_xz") {
+                    ok = build_from_freedict_tei_xz(tmp_file, out_db, count);
+                    if (!ok) err = "解析 FreeDict 词典失败";
                 } else if (target.format == "ecdict_sqlite_zip") {
                     // Extract zip using Windows built-in tar.exe
                     fs::path ext_dir = dict_dir / L"tmp_extract";
@@ -944,6 +1268,26 @@ DictEntryResult DictManager::query_online(const std::string& text, const AppConf
                         }
                     }
                     r.translation = utf::trim(oss.str());
+                } else if (j.contains("ce") && j["ce"].contains("word") && j["ce"]["word"].is_array() && !j["ce"]["word"].empty()) {
+                    const auto& w = j["ce"]["word"][0];
+                    if (w.contains("phone") && w["phone"].is_string()) r.phonetic = w["phone"].get<std::string>();
+                    std::ostringstream oss;
+                    if (w.contains("trs") && w["trs"].is_array()) {
+                        for (const auto& tr : w["trs"]) {
+                            if (tr.contains("tr") && tr["tr"].is_array() && !tr["tr"].empty()) {
+                                const auto& l = tr["tr"][0]["l"]["i"];
+                                if (l.is_array()) {
+                                    for (const auto& part : l) {
+                                        if (part.is_string()) oss << part.get<std::string>();
+                                        else if (part.is_object() && part.contains("#text") && part["#text"].is_string())
+                                            oss << part["#text"].get<std::string>();
+                                    }
+                                    oss << "\n";
+                                }
+                            }
+                        }
+                    }
+                    r.translation = utf::trim(oss.str());
                 } else if (j.contains("web_trans") && j["web_trans"].contains("web-translation") &&
                            j["web_trans"]["web-translation"].is_array() && !j["web_trans"]["web-translation"].empty()) {
                     const auto& wt = j["web_trans"]["web-translation"][0];
@@ -966,7 +1310,7 @@ DictEntryResult DictManager::query_online(const std::string& text, const AppConf
             ? cfg.api_endpoint : "https://api-free.deepl.com/v2/translate";
         json payload = {
             {"text", {text}},
-            {"target_lang", "ZH"}
+            {"target_lang", is_mostly_cjk(text) ? "EN" : "ZH"}
         };
         std::string resp;
         std::vector<std::wstring> hdrs = {
@@ -982,12 +1326,10 @@ DictEntryResult DictManager::query_online(const std::string& text, const AppConf
         return r;
     }
 
-    // Default: Free Google Translate GTX endpoint
+    // Default: Free Google Translate GTX endpoint (auto bidirectional: CJK -> EN, other -> ZH)
     r.dict_id = "online-google";
     r.dict_name = "在线翻译";
-    std::string tl = cfg.target_lang.empty() ? "zh-CN" : cfg.target_lang;
-    // Translating Chinese into Chinese is pointless; fail fast instead of waiting on the network
-    if (tl.rfind("zh", 0) == 0 && is_mostly_cjk(text)) return r;
+    std::string tl = is_mostly_cjk(text) ? "en" : (cfg.target_lang.empty() ? "zh-CN" : cfg.target_lang);
     std::string url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl="
         + utf::url_encode(tl) + "&dt=t&dt=bd&q=" + utf::url_encode(text);
 
@@ -1123,6 +1465,25 @@ LookupResponse DictManager::lookup(const std::string& raw_query, const AppConfig
     if (!cache_hit) {
         if (resp.is_word) {
             resp.entries = query_local_dicts(resp.query);
+        } else if (resp.query.size() <= 32 && resp.query.find(' ') != std::string::npos) {
+            // Scanned PDF OCR layers (e.g. Archive.org) often split single English words with stray spaces
+            // like "b l o w n" or "vet eran". If collapsing spaces hits a real local dictionary word, repair it!
+            std::string collapsed;
+            bool all_latin_or_space = true;
+            for (unsigned char c : resp.query) {
+                if (std::isspace(c)) continue;
+                if (std::isalpha(c) || c == '-' || c == '\'') collapsed.push_back(static_cast<char>(c));
+                else { all_latin_or_space = false; break; }
+            }
+            if (all_latin_or_space && collapsed.size() >= 2 && collapsed.size() <= 28) {
+                auto repaired = query_local_dicts(collapsed);
+                if (!repaired.empty()) {
+                    resp.query = collapsed;
+                    resp.is_word = true;
+                    resp.in_vocab = storage_.is_in_vocab(resp.query);
+                    resp.entries = std::move(repaired);
+                }
+            }
         }
         const bool prefer_online = (cfg.preferred_source == "online");
         const bool need_online_translate = cfg.online_fallback && (resp.entries.empty() || !resp.is_word || prefer_online);

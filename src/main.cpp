@@ -20,6 +20,7 @@
 #include "selection.h"
 #include "hook.h"
 #include "webview_host.h"
+#include "ocr.h"
 #include "resource.h"
 #include "../third_party/json/json.hpp"
 
@@ -91,6 +92,12 @@ static json config_to_json(const AppConfig& c) {
         {"onboarding_done", c.onboarding_done},
         {"region", c.region},
         {"tts_source", c.tts_source},
+        {"privacy_mode", c.privacy_mode},
+        {"enter_to_translate", c.enter_to_translate},
+        {"ocr_hotkey_enabled", c.ocr_hotkey_enabled},
+        {"ocr_hotkey", c.ocr_hotkey},
+        {"ocr_chord_enabled", c.ocr_chord_enabled},
+        {"popup_style_json", c.popup_style_json},
         {"online_fallback", c.online_fallback},
         {"online_engine", c.online_engine},
         {"target_lang", c.target_lang},
@@ -122,7 +129,7 @@ static json catalog_to_json(const std::vector<DictCatalogItem>& list) {
     return arr;
 }
 
-static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool pending_online = false) {
+static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool pending_online = false, bool privacy_confirm = false) {
     json entries = json::array();
     for (const auto& e : r.entries) {
         json exs = json::array();
@@ -158,6 +165,9 @@ static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool p
         {"animations_enabled", cfg.animations_enabled},
         {"tts_source", cfg.tts_source},
         {"region", cfg.region},
+        {"privacy_mode", cfg.privacy_mode},
+        {"privacy_confirm", privacy_confirm},
+        {"popup_style_json", cfg.popup_style_json},
         {"error", r.error}
     };
 }
@@ -188,7 +198,8 @@ static void open_console_window();
 static void send_console_full_state() {
     if (!g_app.console_win.is_created()) return;
     auto vocab = g_app.storage.list_vocab("", 300);
-    auto hist  = g_app.storage.list_history("", 300);
+    auto hist  = g_app.storage.list_history("", 20, 0);
+    int hist_total = g_app.storage.count_history("");
 
     json v_arr = json::array();
     for (const auto& v : vocab) {
@@ -211,11 +222,15 @@ static void send_console_full_state() {
         {"type", "state"},
         {"config", config_to_json(g_app.config)},
         {"catalog", catalog_to_json(g_app.dict_mgr->get_catalog())},
+        {"ocr_installed", ocr::is_installed()},
         {"vocab", v_arr},
-        {"history", h_arr}
+        {"history", h_arr},
+        {"history_total", hist_total}
     };
     g_app.console_win.post_json(dump_json(payload));
 }
+
+static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool force_online = false);
 
 static void handle_popup_message(const std::string& raw) {
     try {
@@ -275,6 +290,13 @@ static void handle_popup_message(const std::string& raw) {
             g_app.config.tts_source = j.value("source", "auto");
             g_app.storage.save_config(g_app.config);
             send_console_full_state();
+        } else if (action == "confirm_online_lookup") {
+            std::string q = utf::trim(j.value("query", ""));
+            if (!q.empty()) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                trigger_lookup_with_text(q, pt, /*force_online=*/true);
+            }
         }
     } catch (...) {}
 }
@@ -325,6 +347,15 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.online_fallback = c.value("online_fallback", g_app.config.online_fallback);
             g_app.config.online_engine = c.value("online_engine", g_app.config.online_engine);
             g_app.config.tts_source = c.value("tts_source", g_app.config.tts_source);
+            g_app.config.privacy_mode = c.value("privacy_mode", g_app.config.privacy_mode);
+            g_app.config.enter_to_translate = c.value("enter_to_translate", g_app.config.enter_to_translate);
+            g_app.config.ocr_hotkey_enabled = c.value("ocr_hotkey_enabled", g_app.config.ocr_hotkey_enabled);
+            g_app.config.ocr_hotkey = c.value("ocr_hotkey", g_app.config.ocr_hotkey);
+            g_app.config.ocr_chord_enabled = c.value("ocr_chord_enabled", g_app.config.ocr_chord_enabled);
+            if (c.contains("popup_style_json") && c["popup_style_json"].is_string()) {
+                g_app.config.popup_style_json = c["popup_style_json"].get<std::string>();
+            }
+            if (g_app.config.privacy_mode) g_app.config.incognito_mode = true;
             g_app.config.target_lang = c.value("target_lang", g_app.config.target_lang);
             g_app.config.api_endpoint = c.value("api_endpoint", g_app.config.api_endpoint);
             g_app.config.api_key = c.value("api_key", g_app.config.api_key);
@@ -352,15 +383,85 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.silent_on_close = j.value("enabled", true);
             g_app.storage.save_config(g_app.config);
             send_console_full_state();
+        } else if (action == "set_privacy_flags") {
+            g_app.config.incognito_mode = j.value("incognito_mode", g_app.config.incognito_mode);
+            g_app.config.privacy_mode = j.value("privacy_mode", g_app.config.privacy_mode);
+            if (g_app.config.privacy_mode) g_app.config.incognito_mode = true;
+            g_app.storage.save_config(g_app.config);
+            send_console_full_state();
+        } else if (action == "set_enter_to_translate") {
+            g_app.config.enter_to_translate = j.value("enabled", true);
+            g_app.storage.save_config(g_app.config);
+            send_console_full_state();
+        } else if (action == "save_popup_style") {
+            g_app.config.popup_style_json = j.value("popup_style_json", "");
+            g_app.storage.save_config(g_app.config);
+            send_console_full_state();
+        } else if (action == "install_ocr_pack") {
+            std::string status;
+            bool ok = ocr::install_pack(status);
+            json toast = {{"type", "toast"}, {"ok", ok}, {"message", status}};
+            g_app.console_win.post_json(dump_json(toast));
+            send_console_full_state();
+        } else if (action == "uninstall_ocr_pack") {
+            ocr::uninstall_pack();
+            json toast = {{"type", "toast"}, {"ok", true}, {"message", "本地 OCR 拓展包已卸载"}};
+            g_app.console_win.post_json(dump_json(toast));
+            send_console_full_state();
+        } else if (action == "start_ocr_snip") {
+            PostMessageW(g_app.msg_hwnd, WM_APP_OCR_TRIGGER, 0, 0);
+        } else if (action == "load_history") {
+            std::string filter = j.value("filter", "");
+            int limit  = j.value("limit", 20);
+            int offset = j.value("offset", 0);
+            if (limit < 1) limit = 20; if (limit > 100) limit = 100;
+            if (offset < 0) offset = 0;
+            auto list = g_app.storage.list_history(filter, limit, offset);
+            int total = g_app.storage.count_history(filter);
+            json h_arr = json::array();
+            for (const auto& h : list) {
+                h_arr.push_back({
+                    {"id", h.id}, {"query", h.query}, {"summary", h.summary},
+                    {"source_dict", h.source_dict}, {"is_word", h.is_word},
+                    {"created_at", h.created_at}
+                });
+            }
+            json resp = {
+                {"type", "history_page"},
+                {"items", h_arr},
+                {"total", total},
+                {"offset", offset},
+                {"filter", filter}
+            };
+            g_app.console_win.post_json(dump_json(resp));
         } else if (action == "translate_text") {
             std::string q = utf::trim(j.value("query", ""));
+            bool force_online = j.value("force_online", false);
             if (!q.empty()) {
                 uint64_t seq = ++g_app.input_seq;
                 AppConfig cfg_copy = g_app.config;
-                std::thread([q, seq, cfg_copy]() {
-                    auto resp = g_app.dict_mgr->lookup(q, cfg_copy, true);
+                if (cfg_copy.privacy_mode) cfg_copy.incognito_mode = true;
+                std::thread([q, seq, cfg_copy, force_online]() {
+                    bool pending = false;
+                    auto resp = g_app.dict_mgr->lookup(q, cfg_copy, !cfg_copy.incognito_mode, &pending);
                     if (seq != g_app.input_seq.load()) return;
-                    json msg = lookup_to_json(resp, cfg_copy);
+
+                    bool ask_privacy = (!force_online && cfg_copy.privacy_mode && resp.entries.empty() && pending);
+                    if (ask_privacy) {
+                        json msg = lookup_to_json(resp, cfg_copy, false, /*privacy_confirm=*/true);
+                        msg["type"] = "input_result";
+                        {
+                            std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                            g_app.pending_input_json = dump_json(msg);
+                        }
+                        PostMessageW(g_app.msg_hwnd, WM_APP_INPUT_DONE, 0, 0);
+                        return;
+                    }
+                    if (pending) {
+                        resp = g_app.dict_mgr->complete_online_lookup(resp, cfg_copy, !cfg_copy.incognito_mode);
+                        if (seq != g_app.input_seq.load()) return;
+                    }
+                    json msg = lookup_to_json(resp, cfg_copy, false, false);
                     msg["type"] = "input_result";
                     {
                         std::lock_guard<std::mutex> lk(g_app.pending_mu);
@@ -465,8 +566,85 @@ static void open_console_window() {
     );
 }
 
+static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
+                                AppConfig cfg_copy, bool force_online, bool show_loading_first) {
+    if (cfg_copy.privacy_mode) cfg_copy.incognito_mode = true;
+
+    if (show_loading_first) {
+        LookupResponse loading_resp;
+        loading_resp.query = utf::normalize_pdf_text(text);
+        loading_resp.is_word = utf::is_single_word(loading_resp.query);
+        loading_resp.incognito = cfg_copy.incognito_mode;
+        json lj = lookup_to_json(loading_resp, cfg_copy, true, false);
+        lj["loading_text"] = force_online ? "正在请求在线翻译…" : "解析中…";
+        {
+            std::lock_guard<std::mutex> lk(g_app.pending_mu);
+            g_app.pending_popup_json = dump_json(lj);
+        }
+        PostMessageW(g_app.msg_hwnd, force_online ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
+                     static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+    }
+
+    // Phase 1: local dictionaries first.
+    bool pending_online = false;
+    auto resp = g_app.dict_mgr->lookup(text, cfg_copy, !cfg_copy.incognito_mode, &pending_online);
+    if (seq != g_app.lookup_seq.load()) return;
+
+    // Privacy Mode gate: if local dict missed and user hasn't explicitly confirmed online lookup yet,
+    // STOP here and ask the user before sending ANY text to external servers!
+    if (!force_online && cfg_copy.privacy_mode && resp.entries.empty() && pending_online) {
+        {
+            std::lock_guard<std::mutex> lk(g_app.pending_mu);
+            g_app.pending_popup_json = dump_json(lookup_to_json(resp, cfg_copy, false, /*privacy_confirm=*/true));
+        }
+        PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
+        return;
+    }
+
+    const bool waiting_pure_online = resp.entries.empty() && pending_online;
+    auto phase1_time = std::chrono::steady_clock::now();
+
+    if (!force_online) {
+        {
+            std::lock_guard<std::mutex> lk(g_app.pending_mu);
+            g_app.pending_popup_json = dump_json(lookup_to_json(resp, cfg_copy, pending_online, false));
+        }
+        PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
+    }
+
+    // Phase 2: fetch online translation / bilingual examples (skip automatic online examples in privacy mode unless confirmed)
+    if (pending_online && (force_online || !cfg_copy.privacy_mode)) {
+        auto full = g_app.dict_mgr->complete_online_lookup(resp, cfg_copy, !cfg_copy.incognito_mode);
+        if (seq != g_app.lookup_seq.load()) return;
+        if (waiting_pure_online && !force_online) {
+            while (seq == g_app.lookup_seq.load()) {
+                auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - phase1_time).count();
+                if (elapsed >= 1000) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            }
+            if (seq != g_app.lookup_seq.load()) return;
+        }
+        {
+            std::lock_guard<std::mutex> lk(g_app.pending_mu);
+            g_app.pending_popup_json = dump_json(lookup_to_json(full, cfg_copy, false, false));
+        }
+        PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
+    }
+}
+
+static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool force_online) {
+    uint64_t seq = ++g_app.lookup_seq;
+    AppConfig cfg_copy = g_app.config;
+    std::thread([raw_text, pt, seq, cfg_copy, force_online]() {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        run_lookup_pipeline(raw_text, pt, seq, cfg_copy, force_online, true);
+        CoUninitialize();
+    }).detach();
+}
+
 static void trigger_lookup_at(POINT pt, bool verify_stable = false) {
-    if (g_app.paused) return;
+    if (g_app.paused || ocr::is_snipping()) return;
     if (selection::is_foreground_blacklisted(g_app.config.blacklist)) return;
 
     uint64_t seq = ++g_app.lookup_seq;
@@ -474,103 +652,54 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false) {
 
     std::thread([pt, seq, cfg_copy, verify_stable]() {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        std::string text = selection::capture_text(pt, true);
+        std::string text = utf::normalize_pdf_text(selection::capture_text(pt, true));
         if (text.empty() || seq != g_app.lookup_seq.load()) {
             CoUninitialize();
             return;
         }
 
-        // Hold-trigger stability guard: ensure selected text stays unchanged for 350ms
-        // so the popup never interrupts while the user is still dragging to select.
         if (verify_stable) {
+            // Forgiving settle loop: if the user's hand jitters or keeps adjusting the selection
+            // while holding LBUTTON, simply reset the anchor & 350ms timer instead of giving up!
             constexpr int stable_ms = 350;
             constexpr int step_ms = 35;
-            for (int waited = 0; waited < stable_ms; waited += step_ms) {
+            POINT anchor = pt;
+            std::string base_text = text;
+            int settled_ms = 0;
+
+            while (settled_ms < stable_ms) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(step_ms));
-                if (seq != g_app.lookup_seq.load()) {
-                    CoUninitialize();
-                    return;
-                }
-                if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
+                if (seq != g_app.lookup_seq.load() || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
                     CoUninitialize();
                     return;
                 }
                 POINT cur{};
                 GetCursorPos(&cur);
-                int dx = cur.x - pt.x;
-                int dy = cur.y - pt.y;
-                if (dx * dx + dy * dy > 16) { // cursor moved > 4px while dragging
-                    CoUninitialize();
-                    return;
+                int dx = cur.x - anchor.x;
+                int dy = cur.y - anchor.y;
+                if (dx * dx + dy * dy > 64) { // ~8px forgiving jitter radius
+                    anchor = cur;
+                    settled_ms = 0;
+                    continue;
                 }
+                settled_ms += step_ms;
             }
-            std::string text_after = selection::capture_text(pt, true);
-            if (text_after.empty() || text_after != text || seq != g_app.lookup_seq.load()) {
-                CoUninitialize();
-                return;
-            }
-        }
 
-        // Immediately show popup in "解析中…" state so the user never waits blindly!
-        {
-            LookupResponse loading_resp;
-            loading_resp.query = utf::normalize_pdf_text(text);
-            loading_resp.is_word = utf::is_single_word(loading_resp.query);
-            loading_resp.incognito = cfg_copy.incognito_mode;
-            json lj = lookup_to_json(loading_resp, cfg_copy, true);
-            lj["loading_text"] = "解析中…";
-            {
-                std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                g_app.pending_popup_json = dump_json(lj);
-            }
-            PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_DONE,
-                         static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
-        }
-
-        // Phase 1: local dictionaries first.
-        bool pending_online = false;
-        auto resp = g_app.dict_mgr->lookup(text, cfg_copy, true, &pending_online);
-        if (seq != g_app.lookup_seq.load()) {
-            CoUninitialize();
-            return;
-        }
-
-        const bool waiting_pure_online = resp.entries.empty() && pending_online;
-        auto phase1_time = std::chrono::steady_clock::now();
-
-        {
-            std::lock_guard<std::mutex> lk(g_app.pending_mu);
-            g_app.pending_popup_json = dump_json(lookup_to_json(resp, cfg_copy, pending_online));
-        }
-        PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
-
-        // Phase 2: fetch online translation / bilingual examples
-        if (pending_online) {
-            auto full = g_app.dict_mgr->complete_online_lookup(resp, cfg_copy, true);
+            std::string text_after = utf::normalize_pdf_text(selection::capture_text(anchor, true));
             if (seq != g_app.lookup_seq.load()) {
                 CoUninitialize();
                 return;
             }
-            if (waiting_pure_online) {
-                // Ensure the "暂无释义，正在查找在线翻译…" state stays cleanly visible for >= 1s
-                // before transitioning into the full translation with animation.
-                while (seq == g_app.lookup_seq.load()) {
-                    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - phase1_time).count();
-                    if (elapsed >= 1000) break;
-                    std::this_thread::sleep_for(std::chrono::milliseconds(40));
-                }
-                if (seq != g_app.lookup_seq.load()) {
-                    CoUninitialize();
-                    return;
-                }
+            if (!text_after.empty()) {
+                // If user adjusted selection during jitter, use the latest settled selection!
+                base_text = text_after;
             }
-            {
-                std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                g_app.pending_popup_json = dump_json(lookup_to_json(full, cfg_copy, false));
-            }
-            PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
+            run_lookup_pipeline(base_text, anchor, seq, cfg_copy, false, true);
+            CoUninitialize();
+            return;
         }
+
+        run_lookup_pipeline(text, pt, seq, cfg_copy, false, true);
         CoUninitialize();
     }).detach();
 }
@@ -648,16 +777,20 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 int dx = cur.x - g_app.hold_pt.x;
                 int dy = cur.y - g_app.hold_pt.y;
                 if (dx * dx + dy * dy > 9) {
+                    if (g_app.hold_triggered) {
+                        // Lookup pipeline has already fired; stop hold timer without killing the in-flight lookup!
+                        KillTimer(hwnd, TIMER_HOLD);
+                        return 0;
+                    }
                     g_app.hold_pt = cur;
                     g_app.hold_last_move_tick = now;
-                    g_app.hold_triggered = false;
-                    ++g_app.lookup_seq; // cancel any pending 350ms stability check
                     return 0;
                 }
                 uint64_t pre_dwell = g_app.config.hold_duration_ms > 350
                     ? static_cast<uint64_t>(g_app.config.hold_duration_ms - 350) : 60;
                 if (!g_app.hold_triggered && now - g_app.hold_last_move_tick >= pre_dwell) {
                     g_app.hold_triggered = true;
+                    KillTimer(hwnd, TIMER_HOLD);
                     trigger_lookup_at(g_app.hold_pt, true);
                 }
             }
@@ -666,6 +799,42 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_APP_FORCE_TRIGGER: {
             POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
             trigger_lookup_at(pt);
+            return 0;
+        }
+
+        case WM_APP_OCR_TRIGGER: {
+            if (g_app.paused || ocr::is_snipping()) return 0;
+            g_app.popup_win.hide();
+            sync_popup_hook_state();
+            if (!ocr::is_installed()) {
+                POINT pt{};
+                GetCursorPos(&pt);
+                LookupResponse r;
+                r.query = "截图 OCR 翻译";
+                r.error = "尚未安装「本地轻量 OCR 拓展包」，请点右下角齿轮前往「下载中心 -> 可选功能」一键安装。";
+                {
+                    std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                    g_app.pending_popup_json = dump_json(lookup_to_json(r, g_app.config, false, false));
+                }
+                PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_DONE,
+                             static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+                return 0;
+            }
+            ocr::start_snip(g_app.hInst, [](std::string text, POINT anchor, std::string err) {
+                if (!err.empty() || text.empty()) {
+                    LookupResponse r;
+                    r.query = "截图识别";
+                    r.error = err.empty() ? "未识别到清晰文字" : err;
+                    {
+                        std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                        g_app.pending_popup_json = dump_json(lookup_to_json(r, g_app.config, false, false));
+                    }
+                    PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_DONE,
+                                 static_cast<WPARAM>(anchor.x), static_cast<LPARAM>(anchor.y));
+                } else {
+                    trigger_lookup_with_text(text, anchor, false);
+                }
+            });
             return 0;
         }
 
@@ -702,7 +871,7 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 std::lock_guard<std::mutex> lk(g_app.pending_mu);
                 payload = g_app.pending_popup_json;
             }
-            if (!payload.empty() && g_app.popup_win.is_visible()) {
+            if (!payload.empty() && g_app.popup_win.is_active()) {
                 g_app.popup_win.post_json(payload);
                 sync_popup_hook_state();
                 if (g_app.console_win.is_created()) send_console_full_state();

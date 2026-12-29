@@ -30,6 +30,7 @@ public:
     HWND hwnd() const { return hwnd_; }
     bool is_created() const { return hwnd_ != nullptr; }
     bool is_visible() const { return hwnd_ && IsWindowVisible(hwnd_); }
+    bool is_active() const { return hwnd_ && (IsWindowVisible(hwnd_) || awaiting_bloom_ || pending_noanim_show_); }
 
     void post_json(const std::string& json_str);
     void mark_page_ready();
@@ -51,6 +52,8 @@ private:
 
     HWND hwnd_ = nullptr;
     bool is_popup_ = false;
+    bool dark_ = false;
+    bool acrylic_ = true;
     bool ready_ = false;
     bool awaiting_bloom_ = false;
     bool pending_noanim_show_ = false;

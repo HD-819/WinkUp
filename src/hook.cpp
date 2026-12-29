@@ -26,9 +26,13 @@ static std::atomic<bool> g_trigger_hold{true};
 static std::atomic<bool> g_trigger_middle{false};
 static std::atomic<bool> g_trigger_hotkey{true};
 static std::atomic<int>  g_hotkey_mode{0}; // 0=alt, 1=shift, 2=ctrl_d
+static std::atomic<bool> g_ocr_hotkey_enabled{true};
+static std::atomic<int>  g_ocr_hotkey_mode{0}; // 0=alt_s, 1=ctrl_shift_s, 2=f2
+static std::atomic<bool> g_ocr_chord_enabled{true};
 
 // Hold tracking state (only accessed on hook thread)
 static bool g_lbutton_down = false;
+static bool g_rbutton_down = false;
 
 // Tap-key tracking for single Alt / Shift tap
 static bool g_alt_clean = false;
@@ -59,17 +63,33 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                     if (is_popup_showing() && !g_popup_pinned.load() && !point_in_popup(pt)) {
                         PostMessageW(g_target_hwnd, WM_APP_DISMISS_POPUP, 0, 0);
                     }
+                    g_lbutton_down = true;
+                    // Left + Right mouse buttons simultaneously -> Screenshot OCR trigger!
+                    if (g_ocr_chord_enabled.load() && g_rbutton_down) {
+                        PostMessageW(g_target_hwnd, WM_APP_CANCEL_HOLD, 0, 0);
+                        PostMessageW(g_target_hwnd, WM_APP_OCR_TRIGGER, 0, 0);
+                        return 1;
+                    }
                     if (g_trigger_hold.load() && !point_in_popup(pt)) {
-                        g_lbutton_down = true;
                         PostMessageW(g_target_hwnd, WM_APP_START_HOLD,
                                      static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
                     }
                     break;
                 }
                 case WM_RBUTTONDOWN: {
+                    g_rbutton_down = true;
+                    if (g_ocr_chord_enabled.load() && g_lbutton_down) {
+                        PostMessageW(g_target_hwnd, WM_APP_CANCEL_HOLD, 0, 0);
+                        PostMessageW(g_target_hwnd, WM_APP_OCR_TRIGGER, 0, 0);
+                        return 1; // swallow stray context menu on chord trigger
+                    }
                     if (is_popup_showing() && !g_popup_pinned.load() && !point_in_popup(pt)) {
                         PostMessageW(g_target_hwnd, WM_APP_DISMISS_POPUP, 0, 0);
                     }
+                    break;
+                }
+                case WM_RBUTTONUP: {
+                    g_rbutton_down = false;
                     break;
                 }
                 case WM_MOUSEMOVE: {
@@ -115,6 +135,20 @@ static LRESULT CALLBACK kbd_proc(int nCode, WPARAM wParam, LPARAM lParam) {
 
             if (is_down && vk == VK_ESCAPE && is_popup_showing()) {
                 PostMessageW(g_target_hwnd, WM_APP_DISMISS_POPUP, 0, 0);
+            }
+
+            if (is_down && g_ocr_hotkey_enabled.load()) {
+                int om = g_ocr_hotkey_mode.load();
+                bool alt_down   = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                bool ctrl_down  = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                bool shift_down = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                if ((om == 0 && vk == 'S' && alt_down && !ctrl_down) ||
+                    (om == 1 && vk == 'S' && ctrl_down && shift_down) ||
+                    (om == 2 && vk == VK_F2)) {
+                    g_alt_clean = false;
+                    g_shift_clean = false;
+                    PostMessageW(g_target_hwnd, WM_APP_OCR_TRIGGER, 0, 0);
+                }
             }
 
             if (g_trigger_hotkey.load()) {
@@ -229,6 +263,13 @@ void update_config(const AppConfig& cfg) {
     if (cfg.hotkey_mode == "shift") m = 1;
     else if (cfg.hotkey_mode == "ctrl_d") m = 2;
     g_hotkey_mode.store(m);
+
+    g_ocr_hotkey_enabled.store(cfg.ocr_hotkey_enabled);
+    g_ocr_chord_enabled.store(cfg.ocr_chord_enabled);
+    int om = 0;
+    if (cfg.ocr_hotkey == "ctrl_shift_s") om = 1;
+    else if (cfg.ocr_hotkey == "f2") om = 2;
+    g_ocr_hotkey_mode.store(om);
 }
 
 void set_popup_state(HWND popup_hwnd, bool visible, bool pinned) {

@@ -7,8 +7,8 @@
 <link rel="icon" href="winkup-icon.png">
 <style>
   :root {
-    /* Glass surfaces are kept very sheer: >= 70% of the blurred backdrop stays visible. */
-    --bg: rgba(248, 249, 252, 0.10);
+    /* Pure transparent root so native Win11 Mica fills the entire console seamlessly during resize */
+    --bg: transparent;
     --sidebar: rgba(238, 241, 247, 0.08);
     --card: rgba(255, 255, 255, 0.14);
     --card-strong: rgba(255, 255, 255, 0.22);
@@ -33,7 +33,7 @@
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: rgba(18, 18, 26, 0.12);
+      --bg: transparent;
       --sidebar: rgba(22, 22, 32, 0.08);
       --card: rgba(44, 44, 56, 0.12);
       --card-strong: rgba(58, 58, 72, 0.20);
@@ -58,7 +58,7 @@
     }
   }
   :root[data-theme="dark"] {
-    --bg: rgba(18, 18, 26, 0.12);
+    --bg: transparent;
     --sidebar: rgba(22, 22, 32, 0.08);
     --card: rgba(44, 44, 56, 0.12);
     --card-strong: rgba(58, 58, 72, 0.20);
@@ -518,7 +518,7 @@
       <span>输入翻译</span>
     </button>
     <button class="nav-btn" data-page="dicts">
-      <span>词典下载中心</span>
+      <span>下载中心</span>
     </button>
     <button class="nav-btn" data-page="vocab">
       <span>生词本</span>
@@ -528,6 +528,9 @@
     </button>
     <button class="nav-btn" data-page="settings">
       <span>触发与偏好设置</span>
+    </button>
+    <button class="nav-btn" data-page="personalize">
+      <span>个性化</span>
     </button>
 
     <div class="sidebar-footer">
@@ -544,6 +547,7 @@
       <div class="page-header">
         <h2>输入翻译</h2>
         <div class="actions">
+          <button class="btn" id="ocrSnipQuickBtn" title="快捷键或左右键同按也可全局触发">截图识别</button>
           <button class="btn" id="clearInputBtn">清空</button>
           <button class="btn primary" id="translateBtn">翻译</button>
         </div>
@@ -551,23 +555,60 @@
       <div class="card translate-card">
         <textarea class="translate-input" id="translateInput" rows="4" spellcheck="false"
           placeholder="输入要翻译的单词、短语或句子…"></textarea>
-        <div class="translate-bar">
-          <span class="translate-tip">支持英汉 / 汉英互译、长句翻译与多词典对照；Ctrl + Enter 快速翻译。</span>
+        <div class="translate-bar" style="flex-wrap:wrap;gap:10px;">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-sec);cursor:pointer;">
+            <input type="checkbox" id="enterTranslateChk" checked>
+            <span id="enterModeLabel">Enter 直接翻译（Ctrl + Enter 换行）</span>
+          </label>
           <span class="translate-status" id="translateStatus"></span>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:10px;margin-top:8px;border-top:1px solid var(--border);">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn" id="toggleIncognitoBtn" title="开启后本次会话不记录查询历史">无痕模式：关</button>
+            <button class="btn" id="togglePrivacyBtn" title="在无痕基础上，本地词典未命中时先询问，点击确认后才发送至在线服务器">隐私模式：关</button>
+          </div>
+          <span style="font-size:12px;color:var(--text-sec);" id="privacyHintText">隐私模式开启后，未命中本地词典时绝不自动联网发送文本</span>
         </div>
       </div>
       <div id="translateResult"></div>
     </section>
 
-    <!-- Page 2: Dictionaries -->
+    <!-- Page 2: Download Center (Optional Addons + Offline Dictionaries) -->
     <section class="page" id="page-dicts">
       <div class="page-header">
-        <h2>词典下载中心</h2>
+        <h2>下载中心</h2>
         <div class="actions">
+          <button class="btn" id="jumpAddonsBtn">可选功能</button>
+          <button class="btn" id="jumpDictsBtn">离线词典</button>
           <button class="btn primary" id="importDictBtn">导入本地词典</button>
         </div>
       </div>
-      <div id="dictList"></div>
+
+      <div id="dl-sec-addons" style="margin-bottom:22px;">
+        <div style="font-size:13.5px;font-weight:700;color:var(--text-sec);margin-bottom:10px;display:flex;align-items:center;gap:8px;">
+          <span>可选功能（拓展包）</span>
+          <span class="lang-pill">按需安装</span>
+        </div>
+        <div id="addonList"></div>
+      </div>
+
+      <div id="dl-sec-dicts">
+        <div style="font-size:13.5px;font-weight:700;color:var(--text-sec);margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span>离线词典（按语种分类）</span>
+            <span class="lang-pill">SQLite &lt; 2ms</span>
+          </div>
+          <div id="dictLangTabs" style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button class="result-tab active" data-lang="all">全部语种</button>
+            <button class="result-tab" data-lang="en">英汉 / 英英</button>
+            <button class="result-tab" data-lang="zh">汉英（中译英）</button>
+            <button class="result-tab" data-lang="jk">日语 / 韩语</button>
+            <button class="result-tab" data-lang="eu">德 / 法 / 西 / 意</button>
+            <button class="result-tab" data-lang="local">本地导入</button>
+          </div>
+        </div>
+        <div id="dictList"></div>
+      </div>
     </section>
 
     <!-- Page 3: Vocabulary -->
@@ -588,11 +629,15 @@
       <div class="page-header">
         <h2>查询历史</h2>
         <div class="actions">
-          <input class="search-input" id="histSearch" placeholder="搜索历史记录...">
+          <input class="search-input" id="histSearch" placeholder="搜索全部历史记录...">
           <button class="btn danger" id="clearHistBtn">清空全部历史</button>
         </div>
       </div>
       <div id="historyList"></div>
+      <div id="historyFooter" style="text-align:center;padding:12px 0 6px;color:var(--text-sec);font-size:12.5px;display:none;">
+        <span id="historyCountText"></span>
+        <button class="btn" id="loadMoreHistBtn" style="margin-left:10px;display:none;">加载更多</button>
+      </div>
     </section>
 
     <!-- Page 5: Settings -->
@@ -641,6 +686,27 @@
             <div class="setting-sub">点击鼠标滚轮中键直接查词</div>
           </div>
           <input type="checkbox" class="switch" id="cfg_trigger_middle">
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">截图 OCR 识别快捷键</div>
+            <div class="setting-sub">需先在「下载中心 -> 可选功能」安装本地轻量 OCR 拓展包</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <select id="cfg_ocr_hotkey">
+              <option value="alt_s">Alt + S</option>
+              <option value="ctrl_shift_s">Ctrl + Shift + S</option>
+              <option value="f2">F2</option>
+            </select>
+            <input type="checkbox" class="switch" id="cfg_ocr_hotkey_enabled">
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">左右鼠标键同时按下触发截图识别</div>
+            <div class="setting-sub">任意界面同时按下鼠标左键与右键，全屏变暗框选识别文字</div>
+          </div>
+          <input type="checkbox" class="switch" id="cfg_ocr_chord_enabled">
         </div>
       </div>
 
@@ -733,12 +799,15 @@
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
             <select id="cfg_tts_source">
-              <option value="auto">自动按地区选择（推荐）</option>
-              <option value="youdao_us">有道美音（国内直连）</option>
-              <option value="youdao_uk">有道英音（国内直连）</option>
-              <option value="baidu">百度语音（国内直连·支持长句）</option>
-              <option value="google">Google TTS（海外）</option>
-              <option value="system">系统离线语音（无网可用）</option>
+              <option value="auto">自动按地区与语种选择（推荐）</option>
+              <option value="youdao_us">有道真人美音（国内直连）</option>
+              <option value="youdao_uk">有道真人英音（国内直连）</option>
+              <option value="baidu">百度自然语音·标准（中英长句流畅）</option>
+              <option value="baidu_uk">百度自然语音·英式</option>
+              <option value="baidu_fast">百度自然语音·轻快语速</option>
+              <option value="youdao_multi">有道多语种发音（中/英/日/韩）</option>
+              <option value="google">Google TTS（多语种自然语音）</option>
+              <option value="system">系统本地离线语音（优先自然人声）</option>
             </select>
             <button class="btn" id="testTtsBtn">试听</button>
           </div>
@@ -761,6 +830,159 @@
             <div class="setting-sub">英文逗号分隔进程名，在这些应用内自动静默</div>
           </div>
           <input class="text-input" id="cfg_blacklist" style="width:280px;" placeholder="Photoshop.exe, cs2.exe">
+        </div>
+      </div>
+    </section>
+
+    <!-- Page 6: Personalization with Live Preview -->
+    <section class="page" id="page-personalize">
+      <div class="page-header">
+        <h2>个性化</h2>
+        <div class="actions">
+          <button class="btn" id="resetPersonalizeBtn">恢复默认</button>
+          <button class="btn primary" id="savePersonalizeBtn">保存并应用</button>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,0.92fr);gap:18px;align-items:start;">
+        <!-- Left Controls -->
+        <div style="display:flex;flex-direction:column;gap:12px;">
+          <div class="card setting-group" style="margin-bottom:0;">
+            <h3>颜色与透明度</h3>
+            <div class="setting-row">
+              <div class="setting-label">主文字颜色</div>
+              <input type="color" id="ps_text_color" value="#111114">
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">次级/音标文字颜色</div>
+              <input type="color" id="ps_sec_color" value="#52525a">
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">强调色 / 词性标签色</div>
+              <input type="color" id="ps_accent_color" value="#007aff">
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">背景叠色</div>
+              <input type="color" id="ps_bg_color" value="#ffffff">
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">背景不透明度：<span id="ps_opacity_val">14</span>%</div></div>
+              <input type="range" min="0" max="95" step="1" id="ps_bg_opacity" value="14" style="width:150px;">
+            </div>
+          </div>
+
+          <div class="card setting-group" style="margin-bottom:0;">
+            <h3>字体、尺寸与排版</h3>
+            <div class="setting-row">
+              <div class="setting-label">英文字体</div>
+              <select id="ps_en_font">
+                <option value='"Times New Roman", Times'>Times New Roman（默认）</option>
+                <option value='Georgia, serif'>Georgia 衬线</option>
+                <option value='"Segoe UI", sans-serif'>Segoe UI 无衬线</option>
+                <option value='Consolas, monospace'>Consolas 等宽</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">中文字体</div>
+              <select id="ps_zh_font">
+                <option value='"PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI"'>系统默认</option>
+                <option value='"Microsoft YaHei UI", "Microsoft YaHei"'>微软雅黑</option>
+                <option value='SimSun, "Noto Serif SC"'>宋体</option>
+                <option value='KaiTi, STKaiti'>楷体</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">排版方式</div>
+              <select id="ps_layout">
+                <option value="standard">标准均衡</option>
+                <option value="compact">紧凑精简</option>
+                <option value="relaxed">宽松阅读</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">弹窗宽度：<span id="ps_width_val">372</span> px</div></div>
+              <input type="range" min="280" max="500" step="4" id="ps_width" value="372" style="width:150px;">
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">最大高度：<span id="ps_maxh_val">540</span> px</div></div>
+              <input type="range" min="320" max="640" step="10" id="ps_max_height" value="540" style="width:150px;">
+            </div>
+            <div class="setting-row">
+              <div><div class="setting-label">窗口圆角：<span id="ps_radius_val">14</span> px</div></div>
+              <input type="range" min="4" max="22" step="1" id="ps_radius" value="14" style="width:150px;">
+            </div>
+          </div>
+
+          <div class="card setting-group" style="margin-bottom:0;">
+            <h3>弹窗展示内容开关</h3>
+            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px 14px;padding-top:6px;">
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" id="ps_show_phonetic" checked> 显示音标</label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" id="ps_show_tts" checked> 显示发音与热切换</label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" id="ps_show_pos" checked> 显示词性标签</label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" id="ps_show_definition" checked> 显示英文原版详释</label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" id="ps_show_examples" checked> 显示双语例句</label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" id="ps_show_exchange" checked> 显示词形变化</label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" id="ps_show_tags" checked> 显示考纲标签</label>
+              <label style="display:flex;align-items:center;gap:7px;cursor:pointer;"><input type="checkbox" id="ps_show_footer" checked> 显示底部工具栏</label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Sticky Live Preview -->
+        <div style="position:sticky;top:0;">
+          <div class="card" style="padding:14px;">
+            <div style="font-size:13px;font-weight:600;color:var(--text-sec);margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">
+              <span>实时预览窗口</span>
+              <span id="pvSizeBadge" style="font-size:11.5px;font-weight:500;padding:2px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent);">宽 372 px · 最大高 540 px</span>
+            </div>
+            <div id="pvStage" style="border-radius:12px;padding:18px 12px;background:linear-gradient(145deg,#f1ebe0 0%,#e4dac9 100%);position:relative;overflow:auto;min-height:460px;display:flex;align-items:flex-start;justify-content:center;">
+              <div style="position:absolute;inset:12px;font-family:'Times New Roman',serif;font-size:12px;line-height:1.65;color:rgba(44,40,35,0.45);pointer-events:none;user-select:none;">
+                In my younger and more vulnerable years my father gave me some advice that I've been turning over in my mind ever since. In consequence, I'm inclined to reserve all judgements, a habit that has made me the victim of not a few veteran bores. The abnormal mind is quick to detect and attach itself to this quality when it appears in a normal person...
+              </div>
+              <div id="psPreviewCard" style="position:relative;z-index:2;width:372px;max-height:540px;display:flex;flex-direction:column;overflow:hidden;border:1px solid rgba(255,255,255,0.45);box-shadow:0 12px 32px rgba(0,0,0,0.16);backdrop-filter:blur(14px);transition:width 0.14s ease,max-height 0.14s ease,border-radius 0.14s ease,background 0.14s ease;">
+                <div id="pvTop" style="padding:10px 13px 8px;flex-shrink:0;">
+                  <div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;">
+                    <span id="pvWord" style="font-size:17px;font-weight:700;">veteran</span>
+                    <span id="pvPhonetic" style="font-size:12px;">/ˈvetərən/</span>
+                    <span id="pvTts" style="font-size:10.5px;padding:1px 6px;border-radius:4px;background:rgba(0,122,255,0.12);">有道美音</span>
+                  </div>
+                  <div style="margin-top:5px;display:flex;flex-direction:column;gap:3px;font-size:13px;">
+                    <div><span class="pvPos" style="font-style:italic;font-size:11px;font-weight:600;padding:0 5px;border-radius:3px;background:rgba(0,122,255,0.1);margin-right:5px;">n.</span>老兵；经验丰富的人；老手</div>
+                    <div><span class="pvPos" style="font-style:italic;font-size:11px;font-weight:600;padding:0 5px;border-radius:3px;background:rgba(0,122,255,0.1);margin-right:5px;">adj.</span>经验丰富的；老练的</div>
+                  </div>
+                </div>
+                <div style="height:1px;background:rgba(60,60,67,0.14);margin:0 13px;flex-shrink:0;"></div>
+                <div id="pvDetail" style="padding:8px 13px 10px;font-size:12px;flex:1;min-height:0;overflow-y:auto;">
+                  <div id="pvDef" style="padding-left:7px;border-left:2px solid rgba(60,60,67,0.18);margin-bottom:8px;line-height:1.5;">1. A person who has had long experience in a particular field.<br>2. A person who has served in the military, especially in a war.</div>
+                  <div id="pvEx" style="padding-top:6px;border-top:1px dashed rgba(60,60,67,0.14);margin-bottom:7px;display:flex;flex-direction:column;gap:6px;">
+                    <div style="font-size:10.5px;opacity:0.75;">双语例句</div>
+                    <div>
+                      <div>He is a <b>veteran</b> of two wars.</div>
+                      <div class="pvExZh" style="font-size:11px;">他是参加过两次战争的老兵。</div>
+                    </div>
+                    <div>
+                      <div>She is a <b>veteran</b> journalist who has covered global politics for thirty years.</div>
+                      <div class="pvExZh" style="font-size:11px;">她是一位报道国际政治三十年的资深记者。</div>
+                    </div>
+                    <div>
+                      <div>The habit made me the victim of not a few <b>veteran</b> bores.</div>
+                      <div class="pvExZh" style="font-size:11px;">这个习惯使我成了不少资深无聊之人的受害者。</div>
+                    </div>
+                  </div>
+                  <div id="pvExch" style="font-size:11px;opacity:0.75;">复数 veterans</div>
+                  <div id="pvTags" style="display:flex;gap:4px;margin-top:6px;">
+                    <span style="font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(0,0,0,0.06);">CET6</span>
+                    <span style="font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(0,0,0,0.06);">IELTS</span>
+                    <span style="font-size:10px;padding:1px 5px;border-radius:4px;background:rgba(0,0,0,0.06);">GRE</span>
+                  </div>
+                </div>
+                <div id="pvFooter" style="display:flex;justify-content:space-between;padding:6px 11px;border-top:1px solid rgba(60,60,67,0.12);font-size:11px;flex-shrink:0;">
+                  <span>☆ 添加至生词本 · 不计入历史</span>
+                  <span>复制 · 设置</span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -929,14 +1151,16 @@ function renderTranslate() {
   statusEl.textContent = '';
 
   if (!translateView.result) {
+    const enterSends = document.getElementById('enterTranslateChk').checked;
+    const keyHint = enterSends ? 'Enter 翻译，Ctrl + Enter 换行' : 'Ctrl + Enter 翻译，Enter 换行';
     el.innerHTML = `
       <div class="card translate-placeholder">
         <div class="placeholder-title">开始输入翻译</div>
-        <div class="placeholder-sub">在上方输入英文单词、短语或整段文字，点击「翻译」或按 Ctrl + Enter。</div>
+        <div class="placeholder-sub">在上方输入中/英文单词、短语或整段文字，点击「翻译」或按 ${keyHint}。</div>
         <div class="placeholder-tips">
-          <span>离线词典优先命中单词</span>
+          <span>支持英译中与中译英</span>
+          <span>离线词典优先命中</span>
           <span>长句自动走在线翻译</span>
-          <span>查询自动记入「查询历史」</span>
         </div>
       </div>`;
     return;
@@ -945,6 +1169,28 @@ function renderTranslate() {
   const data = translateView.result;
   const entries = data.entries || [];
   if (!entries.length) {
+    if (data.privacy_confirm) {
+      el.innerHTML = `
+        <div class="card result-card">
+          <div class="result-top">
+            <div style="min-width:0;flex:1;">
+              <div class="result-query ${data.is_word ? '' : 'sentence'}">${escapeHtml(data.query || translateView.query)}</div>
+              <div class="result-meta"><span>隐私模式保护中</span></div>
+            </div>
+          </div>
+          <div class="result-error" style="margin-bottom:10px;">隐私模式已开启：本地词典未匹配到释义，文本尚未发送至在线服务器。</div>
+          <button class="btn primary" id="confirmOnlineInputBtn">请求在线查询</button>
+        </div>`;
+      const btnConfirm = document.getElementById('confirmOnlineInputBtn');
+      if (btnConfirm) {
+        btnConfirm.onclick = () => {
+          translateView.loading = true;
+          renderTranslate();
+          post({ action: 'translate_text', query: data.query || translateView.query, force_online: true });
+        };
+      }
+      return;
+    }
     el.innerHTML = `
       <div class="card result-card">
         <div class="result-top">
@@ -954,7 +1200,7 @@ function renderTranslate() {
           </div>
         </div>
         <div class="result-error">${escapeHtml(data.error || '未找到释义')}</div>
-        <div class="result-hint">可以在「词典下载中心」安装离线词典，或在「触发与偏好设置」中开启在线翻译。</div>
+        <div class="result-hint">可以在「下载中心」安装离线词典，或在「触发与偏好设置」中开启在线翻译。</div>
       </div>`;
     return;
   }
@@ -1046,74 +1292,220 @@ document.getElementById('clearInputBtn').onclick = () => {
   renderTranslate();
   document.getElementById('translateInput').focus();
 };
+document.getElementById('ocrSnipQuickBtn').onclick = () => post({ action: 'start_ocr_snip' });
+document.getElementById('jumpAddonsBtn').onclick = () => document.getElementById('dl-sec-addons').scrollIntoView({ behavior: 'smooth' });
+document.getElementById('jumpDictsBtn').onclick = () => document.getElementById('dl-sec-dicts').scrollIntoView({ behavior: 'smooth' });
+
+function syncEnterPrompt() {
+  const chk = document.getElementById('enterTranslateChk');
+  const en = chk ? chk.checked : true;
+  const input = document.getElementById('translateInput');
+  if (input) {
+    input.placeholder = en
+      ? '输入或粘贴单词、短语或句子（支持中英互译）…\n按 Enter 立即翻译，Ctrl + Enter 换行；已安装离线词典将优先命中。'
+      : '输入或粘贴单词、短语或句子（支持中英互译）…\n按 Ctrl + Enter 立即翻译，Enter 换行；已安装离线词典将优先命中。';
+  }
+  if (!translateView.result && !translateView.loading) {
+    renderTranslate();
+  }
+}
+
+document.getElementById('enterTranslateChk').onchange = (e) => {
+  const en = e.target.checked;
+  if (state.config) state.config.enter_to_translate = en;
+  syncEnterPrompt();
+  post({ action: 'set_enter_to_translate', enabled: en });
+};
+
+document.getElementById('toggleIncognitoBtn').onclick = () => {
+  const c = state.config || {};
+  const nextInc = !c.incognito_mode;
+  const nextPriv = nextInc ? !!c.privacy_mode : false;
+  post({ action: 'set_privacy_flags', incognito_mode: nextInc, privacy_mode: nextPriv });
+};
+
+document.getElementById('togglePrivacyBtn').onclick = () => {
+  const c = state.config || {};
+  const nextPriv = !c.privacy_mode;
+  post({ action: 'set_privacy_flags', incognito_mode: nextPriv ? true : !!c.incognito_mode, privacy_mode: nextPriv });
+};
+
 document.getElementById('translateInput').addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-    e.preventDefault();
-    doTranslate();
+  const enterSends = (state.config && state.config.enter_to_translate !== false);
+  if (e.key === 'Enter' && !e.isComposing) {
+    if (enterSends) {
+      if (e.ctrlKey || e.metaKey) {
+        // Ctrl + Enter inserts newline
+        e.preventDefault();
+        const ta = e.target;
+        const start = ta.selectionStart, end = ta.selectionEnd;
+        ta.value = ta.value.slice(0, start) + '\n' + ta.value.slice(end);
+        ta.selectionStart = ta.selectionEnd = start + 1;
+      } else if (!e.shiftKey) {
+        e.preventDefault();
+        doTranslate();
+      }
+    } else if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      doTranslate();
+    }
   }
 });
 
-/* ===================== 词典下载中心 ===================== */
+/* ===================== 下载中心（可选功能 + 离线词典） ===================== */
+function renderAddons() {
+  const el = document.getElementById('addonList');
+  if (!el) return;
+  const installed = !!state.ocr_installed;
+  el.innerHTML = '';
+  const card = document.createElement('div');
+  card.className = 'card dict-card';
+  card.innerHTML = `
+    <div class="dict-info">
+      <div class="dict-title">
+        <span>本地轻量 OCR 截图识别拓展包</span>
+        <span class="lang-pill">本地离线 · 0 上传</span>
+      </div>
+      <div class="dict-desc">支持快捷键（默认 Alt+S）或左右鼠标键同时按下，全屏暗幕框选识别屏幕任意图片/PDF 文字并直通翻译链路。基于 Windows 本地轻量神经网络引擎，不占用常驻内存。</div>
+      <div class="dict-meta">
+        <span>体积: &lt; 0.2 MB</span>
+        <span>${installed ? '状态: 已安装并就绪' : '状态: 未安装'}</span>
+      </div>
+    </div>`;
+  const acts = document.createElement('div');
+  acts.className = 'actions';
+  if (installed) {
+    const testBtn = document.createElement('button');
+    testBtn.className = 'btn';
+    testBtn.textContent = '立即截图识别';
+    testBtn.onclick = () => post({ action: 'start_ocr_snip' });
+    acts.appendChild(testBtn);
+    const unBtn = document.createElement('button');
+    unBtn.className = 'btn danger';
+    unBtn.textContent = '卸载';
+    unBtn.onclick = () => post({ action: 'uninstall_ocr_pack' });
+    acts.appendChild(unBtn);
+  } else {
+    const insBtn = document.createElement('button');
+    insBtn.className = 'btn primary';
+    insBtn.textContent = '下载安装';
+    insBtn.onclick = () => post({ action: 'install_ocr_pack' });
+    acts.appendChild(insBtn);
+  }
+  card.appendChild(acts);
+  el.appendChild(card);
+}
+
+let activeDictLang = 'all';
+
+function classifyDictLang(d) {
+  const lp = (d.lang_pair || '').toUpperCase();
+  if (lp === 'LOCAL') return 'local';
+  if (lp.startsWith('ZH')) return 'zh';
+  if (lp.startsWith('JA') || lp.startsWith('KO')) return 'jk';
+  if (lp.startsWith('DE') || lp.startsWith('FR') || lp.startsWith('ES') || lp.startsWith('IT')) return 'eu';
+  return 'en';
+}
+
+const DICT_GROUP_META = [
+  { key: 'en',    title: '英汉 / 英英词典 (EN)' },
+  { key: 'zh',    title: '汉英词典 · 中译英 (ZH -> EN)' },
+  { key: 'jk',    title: '日语 / 韩语词典 (JA / KO)' },
+  { key: 'eu',    title: '欧洲语种词典 (DE / FR / ES / IT)' },
+  { key: 'local', title: '本地导入词典' }
+];
+
+document.getElementById('dictLangTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.result-tab');
+  if (!btn) return;
+  activeDictLang = btn.dataset.lang || 'all';
+  document.querySelectorAll('#dictLangTabs .result-tab').forEach(b => b.classList.toggle('active', b === btn));
+  renderDicts();
+});
+
+function buildDictCard(d) {
+  const card = document.createElement('div');
+  card.className = 'card dict-card';
+  card.dataset.id = d.id;
+
+  const info = document.createElement('div');
+  info.className = 'dict-info';
+  info.innerHTML = `
+    <div class="dict-title">
+      <span>${escapeHtml(d.name)}</span>
+      <span class="lang-pill">${escapeHtml(d.lang_pair)}</span>
+    </div>
+    <div class="dict-desc">${escapeHtml(d.description)}</div>
+    <div class="dict-meta">
+      <span>体积: ${escapeHtml(d.size_label)}</span>
+      ${d.installed ? `<span>词条数: ${Number(d.entry_count || 0).toLocaleString()}</span>` : ''}
+      <span class="dl-status">${escapeHtml(d.status_text || (d.installed ? (d.enabled ? '已启用' : '已停用') : '未下载'))}</span>
+    </div>
+    ${d.downloading ? `<div class="progress-bar"><div class="progress-fill" style="width:${d.download_progress}%"></div></div>` : ''}
+  `;
+
+  const acts = document.createElement('div');
+  acts.className = 'actions';
+  if (d.installed) {
+    const sw = document.createElement('input');
+    sw.type = 'checkbox';
+    sw.className = 'switch';
+    sw.checked = d.enabled;
+    sw.title = '启用/停用该词典';
+    sw.onchange = () => post({ action: 'toggle_dict', id: d.id, enabled: sw.checked });
+    acts.appendChild(sw);
+
+    const del = document.createElement('button');
+    del.className = 'btn danger';
+    del.textContent = '卸载';
+    del.onclick = () => post({ action: 'uninstall_dict', id: d.id });
+    acts.appendChild(del);
+  } else {
+    const dl = document.createElement('button');
+    dl.className = 'btn primary';
+    dl.textContent = d.downloading ? `下载中 ${d.download_progress}%` : '下载安装';
+    dl.disabled = d.downloading;
+    dl.onclick = () => {
+      d.downloading = true;
+      d.download_progress = 1;
+      d.status_text = '准备下载...';
+      renderDicts();
+      post({ action: 'download_dict', id: d.id });
+    };
+    acts.appendChild(dl);
+  }
+
+  card.appendChild(info);
+  card.appendChild(acts);
+  return card;
+}
+
 function renderDicts() {
+  renderAddons();
   const el = document.getElementById('dictList');
   el.innerHTML = '';
 
-  state.catalog.forEach(d => {
-    const card = document.createElement('div');
-    card.className = 'card dict-card';
-    card.dataset.id = d.id;
+  const groups = activeDictLang === 'all'
+    ? DICT_GROUP_META
+    : DICT_GROUP_META.filter(g => g.key === activeDictLang);
 
-    const info = document.createElement('div');
-    info.className = 'dict-info';
-    info.innerHTML = `
-      <div class="dict-title">
-        <span>${escapeHtml(d.name)}</span>
-        <span class="lang-pill">${escapeHtml(d.lang_pair)}</span>
-      </div>
-      <div class="dict-desc">${escapeHtml(d.description)}</div>
-      <div class="dict-meta">
-        <span>体积: ${escapeHtml(d.size_label)}</span>
-        ${d.installed ? `<span>词条数: ${Number(d.entry_count || 0).toLocaleString()}</span>` : ''}
-        <span class="dl-status">${escapeHtml(d.status_text || (d.installed ? (d.enabled ? '已启用' : '已停用') : '未下载'))}</span>
-      </div>
-      ${d.downloading ? `<div class="progress-bar"><div class="progress-fill" style="width:${d.download_progress}%"></div></div>` : ''}
-    `;
-
-    const acts = document.createElement('div');
-    acts.className = 'actions';
-    if (d.installed) {
-      const sw = document.createElement('input');
-      sw.type = 'checkbox';
-      sw.className = 'switch';
-      sw.checked = d.enabled;
-      sw.title = '启用/停用该词典';
-      sw.onchange = () => post({ action: 'toggle_dict', id: d.id, enabled: sw.checked });
-      acts.appendChild(sw);
-
-      const del = document.createElement('button');
-      del.className = 'btn danger';
-      del.textContent = '卸载';
-      del.onclick = () => post({ action: 'uninstall_dict', id: d.id });
-      acts.appendChild(del);
-    } else {
-      const dl = document.createElement('button');
-      dl.className = 'btn primary';
-      dl.textContent = d.downloading ? `下载中 ${d.download_progress}%` : '下载安装';
-      dl.disabled = d.downloading;
-      dl.onclick = () => {
-        d.downloading = true;
-        d.download_progress = 1;
-        d.status_text = '准备下载...';
-        renderDicts();
-        post({ action: 'download_dict', id: d.id });
-      };
-      acts.appendChild(dl);
+  let renderedAny = false;
+  groups.forEach(g => {
+    const items = (state.catalog || []).filter(d => classifyDictLang(d) === g.key);
+    if (!items.length) return;
+    renderedAny = true;
+    if (activeDictLang === 'all') {
+      const hdr = document.createElement('div');
+      hdr.style.cssText = 'font-size:12.5px;font-weight:650;color:var(--text-sec);margin:14px 0 8px 2px;';
+      hdr.textContent = g.title;
+      el.appendChild(hdr);
     }
-
-    card.appendChild(info);
-    card.appendChild(acts);
-    el.appendChild(card);
+    items.forEach(d => el.appendChild(buildDictCard(d)));
   });
+
+  if (!renderedAny) {
+    el.innerHTML = '<div class="empty">该分类下暂无词典，可点击右上角「导入本地词典」添加。</div>';
+  }
 }
 
 /* ===================== 生词本 ===================== */
@@ -1148,14 +1540,19 @@ function renderVocab() {
   });
 }
 
-/* ===================== 查询历史 ===================== */
+/* ===================== 查询历史（默认仅加载前20条 + 滚动动态加载 + 全量搜索） ===================== */
+let histPaging = { items: [], total: 0, filter: '', loading: false };
+
 function renderHistory() {
-  const q = (document.getElementById('histSearch').value || '').trim().toLowerCase();
-  const list = state.history.filter(h => !q || h.query.toLowerCase().includes(q) || h.summary.toLowerCase().includes(q));
+  const list = histPaging.items;
   const el = document.getElementById('historyList');
+  const foot = document.getElementById('historyFooter');
+  const cntTxt = document.getElementById('historyCountText');
+  const moreBtn = document.getElementById('loadMoreHistBtn');
   el.innerHTML = '';
   if (!list.length) {
-    el.innerHTML = '<div class="empty">暂无查询历史记录。</div>';
+    el.innerHTML = '<div class="empty">暂无匹配的查询历史记录。</div>';
+    foot.style.display = 'none';
     return;
   }
   list.forEach(h => {
@@ -1186,7 +1583,44 @@ function renderHistory() {
     card.appendChild(acts);
     el.appendChild(card);
   });
+
+  foot.style.display = 'block';
+  const hasMore = list.length < histPaging.total;
+  cntTxt.textContent = `已加载 ${list.length} / 共 ${histPaging.total} 条`;
+  moreBtn.style.display = hasMore ? 'inline-flex' : 'none';
+  moreBtn.disabled = histPaging.loading;
+  moreBtn.textContent = histPaging.loading ? '加载中…' : '加载更多';
 }
+
+function requestNextHistoryPage(reset) {
+  const filter = (document.getElementById('histSearch').value || '').trim();
+  if (reset) {
+    histPaging.filter = filter;
+    histPaging.items = [];
+    histPaging.loading = true;
+    post({ action: 'load_history', filter, offset: 0, limit: 20 });
+    return;
+  }
+  if (histPaging.loading || histPaging.items.length >= histPaging.total) return;
+  histPaging.loading = true;
+  renderHistory();
+  post({ action: 'load_history', filter: histPaging.filter, offset: histPaging.items.length, limit: 20 });
+}
+
+document.getElementById('loadMoreHistBtn').onclick = () => requestNextHistoryPage(false);
+document.querySelector('.main').addEventListener('scroll', (e) => {
+  if (!document.getElementById('page-history').classList.contains('active')) return;
+  const m = e.target;
+  if (m.scrollTop + m.clientHeight >= m.scrollHeight - 80) {
+    requestNextHistoryPage(false);
+  }
+});
+
+let histSearchTimer = null;
+document.getElementById('histSearch').oninput = () => {
+  clearTimeout(histSearchTimer);
+  histSearchTimer = setTimeout(() => requestNextHistoryPage(true), 180);
+};
 
 /* ===================== 设置 ===================== */
 function populatePreferredSources() {
@@ -1230,6 +1664,22 @@ function renderConfig() {
   document.getElementById('cfg_trigger_hotkey').checked = !!c.trigger_hotkey;
   document.getElementById('cfg_hotkey_mode').value = c.hotkey_mode || 'alt';
   document.getElementById('cfg_trigger_middle').checked = !!c.trigger_middle_click;
+  document.getElementById('cfg_ocr_hotkey_enabled').checked = c.ocr_hotkey_enabled !== false;
+  document.getElementById('cfg_ocr_hotkey').value = c.ocr_hotkey || 'alt_s';
+  document.getElementById('cfg_ocr_chord_enabled').checked = c.ocr_chord_enabled !== false;
+
+  // Sync Input Translation page bottom controls
+  const enterEn = c.enter_to_translate !== false;
+  document.getElementById('enterTranslateChk').checked = enterEn;
+  syncEnterPrompt();
+  const incBtn = document.getElementById('toggleIncognitoBtn');
+  const privBtn = document.getElementById('togglePrivacyBtn');
+  incBtn.textContent = '无痕模式：' + (c.incognito_mode ? '开' : '关');
+  incBtn.classList.toggle('primary', !!c.incognito_mode);
+  privBtn.textContent = '隐私模式：' + (c.privacy_mode ? '开' : '关');
+  privBtn.classList.toggle('primary', !!c.privacy_mode);
+
+  loadPersonalizeFromConfig(c.popup_style_json);
 
   const fontSize = c.font_size || 14;
   document.getElementById('cfg_font_size').value = fontSize;
@@ -1400,6 +1850,12 @@ document.getElementById('saveCfgBtn').onclick = () => {
       trigger_hotkey: document.getElementById('cfg_trigger_hotkey').checked,
       hotkey_mode: document.getElementById('cfg_hotkey_mode').value,
       trigger_middle_click: document.getElementById('cfg_trigger_middle').checked,
+      ocr_hotkey_enabled: document.getElementById('cfg_ocr_hotkey_enabled').checked,
+      ocr_hotkey: document.getElementById('cfg_ocr_hotkey').value,
+      ocr_chord_enabled: document.getElementById('cfg_ocr_chord_enabled').checked,
+      privacy_mode: !!(state.config && state.config.privacy_mode),
+      enter_to_translate: document.getElementById('enterTranslateChk').checked,
+      popup_style_json: JSON.stringify(collectPersonalizeStyle()),
       incognito_mode: document.getElementById('cfg_incognito').checked,
       theme: document.getElementById('cfg_theme').value,
       acrylic_enabled: document.getElementById('cfg_acrylic').checked,
@@ -1426,7 +1882,10 @@ document.getElementById('testTtsBtn').onclick = () => {
   const urls = {
     youdao_us: 'https://dict.youdao.com/dictvoice?audio=' + sample + '&type=2',
     youdao_uk: 'https://dict.youdao.com/dictvoice?audio=' + sample + '&type=1',
-    baidu: 'https://fanyi.baidu.com/gettts?lan=en&text=' + sample + '&spd=3&source=web',
+    youdao_multi: 'https://dict.youdao.com/dictvoice?audio=' + sample + '&le=en',
+    baidu: 'https://fanyi.baidu.com/gettts?lan=en&text=' + sample + '&spd=4&source=web',
+    baidu_uk: 'https://fanyi.baidu.com/gettts?lan=uk&text=' + sample + '&spd=4&source=web',
+    baidu_fast: 'https://fanyi.baidu.com/gettts?lan=en&text=' + sample + '&spd=5&source=web',
     google: 'https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=en&q=' + sample
   };
   const playFallback = () => {
@@ -1434,11 +1893,14 @@ document.getElementById('testTtsBtn').onclick = () => {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(sample);
       u.lang = 'en-US';
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const pref = voices.find(v => v.lang.toLowerCase().startsWith('en') && /Natural|Aria|Jenny|Guy|Neural/i.test(v.name));
+      if (pref) u.voice = pref;
       window.speechSynthesis.speak(u);
     }
   };
   if (src === 'system') { playFallback(); return; }
-  const url = urls[src] || urls.youdao_us;
+  const url = urls[src] || urls.baidu;
   const a = new Audio(url);
   a.onerror = playFallback;
   a.play().catch(playFallback);
@@ -1449,11 +1911,149 @@ document.getElementById('exportCsvBtn').onclick = () => post({ action: 'export_v
 document.getElementById('exportAnkiBtn').onclick = () => post({ action: 'export_vocab', format: 'anki' });
 document.getElementById('clearHistBtn').onclick = () => post({ action: 'clear_history' });
 document.getElementById('vocabSearch').oninput = renderVocab;
-document.getElementById('histSearch').oninput = renderHistory;
+
+/* ===================== 个性化实时预览 ===================== */
+const DEFAULT_STYLE = {
+  text_color: '#111114',
+  sec_color: '#52525a',
+  accent_color: '#007aff',
+  bg_color: '#ffffff',
+  bg_opacity: 14,
+  en_font: '"Times New Roman", Times',
+  zh_font: '"PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI"',
+  layout: 'standard',
+  width: 372,
+  max_height: 540,
+  radius: 14,
+  show_phonetic: true,
+  show_tts: true,
+  show_pos: true,
+  show_definition: true,
+  show_examples: true,
+  show_exchange: true,
+  show_tags: true,
+  show_footer: true
+};
+
+function collectPersonalizeStyle() {
+  return {
+    text_color: document.getElementById('ps_text_color').value,
+    sec_color: document.getElementById('ps_sec_color').value,
+    accent_color: document.getElementById('ps_accent_color').value,
+    bg_color: document.getElementById('ps_bg_color').value,
+    bg_opacity: parseInt(document.getElementById('ps_bg_opacity').value, 10),
+    en_font: document.getElementById('ps_en_font').value,
+    zh_font: document.getElementById('ps_zh_font').value,
+    layout: document.getElementById('ps_layout').value,
+    width: parseInt(document.getElementById('ps_width').value, 10),
+    max_height: parseInt(document.getElementById('ps_max_height').value, 10),
+    radius: parseInt(document.getElementById('ps_radius').value, 10),
+    show_phonetic: document.getElementById('ps_show_phonetic').checked,
+    show_tts: document.getElementById('ps_show_tts').checked,
+    show_pos: document.getElementById('ps_show_pos').checked,
+    show_definition: document.getElementById('ps_show_definition').checked,
+    show_examples: document.getElementById('ps_show_examples').checked,
+    show_exchange: document.getElementById('ps_show_exchange').checked,
+    show_tags: document.getElementById('ps_show_tags').checked,
+    show_footer: document.getElementById('ps_show_footer').checked
+  };
+}
+
+function updatePersonalizePreview() {
+  const s = collectPersonalizeStyle();
+  document.getElementById('ps_opacity_val').textContent = s.bg_opacity;
+  document.getElementById('ps_width_val').textContent = s.width;
+  document.getElementById('ps_maxh_val').textContent = s.max_height;
+  document.getElementById('ps_radius_val').textContent = s.radius;
+
+  const hex = s.bg_color || '#ffffff';
+  const r = parseInt(hex.slice(1,3), 16), g = parseInt(hex.slice(3,5), 16), b = parseInt(hex.slice(5,7), 16);
+  const card = document.getElementById('psPreviewCard');
+  const stage = document.getElementById('pvStage');
+  const badge = document.getElementById('pvSizeBadge');
+  if (badge) badge.textContent = `宽 ${s.width} px · 最大高 ${s.max_height} px`;
+
+  card.style.background = `rgba(${r},${g},${b},${(s.bg_opacity / 100).toFixed(2)})`;
+  card.style.color = s.text_color;
+  card.style.borderRadius = s.radius + 'px';
+  card.style.width = s.width + 'px';
+  card.style.maxHeight = s.max_height + 'px';
+  // Scale gracefully if preview width exceeds right column stage width so 280-500px stays visibly proportional
+  const availW = stage ? Math.max(260, stage.clientWidth - 28) : 400;
+  const z = s.width > availW ? (availW / s.width) : 1;
+  card.style.zoom = z < 1 ? z.toFixed(3) : '';
+  card.style.fontFamily = `${s.en_font}, ${s.zh_font}, sans-serif`;
+
+  const padMap = { compact: ['6px 10px 5px', '5px 10px 6px'], standard: ['10px 13px 8px', '8px 13px 10px'], relaxed: ['14px 16px 11px', '11px 16px 13px'] };
+  const pads = padMap[s.layout] || padMap.standard;
+  document.getElementById('pvTop').style.padding = pads[0];
+  document.getElementById('pvDetail').style.padding = pads[1];
+
+  document.getElementById('pvWord').style.fontFamily = `${s.en_font}, serif`;
+  document.getElementById('pvPhonetic').style.color = s.sec_color;
+  document.getElementById('pvPhonetic').style.display = s.show_phonetic ? 'inline' : 'none';
+  document.getElementById('pvTts').style.color = s.accent_color;
+  document.getElementById('pvTts').style.display = s.show_tts ? 'inline' : 'none';
+  document.querySelectorAll('.pvPos').forEach(el => {
+    el.style.color = s.accent_color;
+    el.style.display = s.show_pos ? 'inline' : 'none';
+  });
+  document.getElementById('pvDef').style.color = s.sec_color;
+  document.getElementById('pvDef').style.display = s.show_definition ? 'block' : 'none';
+  document.getElementById('pvEx').style.display = s.show_examples ? 'flex' : 'none';
+  document.querySelectorAll('.pvExZh').forEach(el => { el.style.color = s.sec_color; });
+  document.getElementById('pvExch').style.display = s.show_exchange ? 'block' : 'none';
+  document.getElementById('pvTags').style.display = s.show_tags ? 'flex' : 'none';
+  document.getElementById('pvFooter').style.color = s.sec_color;
+  document.getElementById('pvFooter').style.display = s.show_footer ? 'flex' : 'none';
+}
+
+let personalizeLoaded = false;
+function loadPersonalizeFromConfig(rawJson) {
+  if (personalizeLoaded) return;
+  personalizeLoaded = true;
+  let s = Object.assign({}, DEFAULT_STYLE);
+  try { if (rawJson) Object.assign(s, JSON.parse(rawJson)); } catch (_) {}
+  document.getElementById('ps_text_color').value = s.text_color;
+  document.getElementById('ps_sec_color').value = s.sec_color;
+  document.getElementById('ps_accent_color').value = s.accent_color;
+  document.getElementById('ps_bg_color').value = s.bg_color;
+  document.getElementById('ps_bg_opacity').value = s.bg_opacity;
+  document.getElementById('ps_en_font').value = s.en_font;
+  document.getElementById('ps_zh_font').value = s.zh_font;
+  document.getElementById('ps_layout').value = s.layout;
+  document.getElementById('ps_width').value = s.width;
+  document.getElementById('ps_max_height').value = s.max_height;
+  document.getElementById('ps_radius').value = s.radius;
+  document.getElementById('ps_show_phonetic').checked = s.show_phonetic !== false;
+  document.getElementById('ps_show_tts').checked = s.show_tts !== false;
+  document.getElementById('ps_show_pos').checked = s.show_pos !== false;
+  document.getElementById('ps_show_definition').checked = s.show_definition !== false;
+  document.getElementById('ps_show_examples').checked = s.show_examples !== false;
+  document.getElementById('ps_show_exchange').checked = s.show_exchange !== false;
+  document.getElementById('ps_show_tags').checked = s.show_tags !== false;
+  document.getElementById('ps_show_footer').checked = s.show_footer !== false;
+  updatePersonalizePreview();
+}
+
+document.getElementById('page-personalize').addEventListener('input', updatePersonalizePreview);
+document.getElementById('page-personalize').addEventListener('change', updatePersonalizePreview);
+window.addEventListener('resize', () => {
+  if (document.getElementById('page-personalize').classList.contains('active')) updatePersonalizePreview();
+});
+document.getElementById('savePersonalizeBtn').onclick = () => {
+  post({ action: 'save_popup_style', popup_style_json: JSON.stringify(collectPersonalizeStyle()) });
+  showToast('个性化设置已保存并生效');
+};
+document.getElementById('resetPersonalizeBtn').onclick = () => {
+  personalizeLoaded = false;
+  loadPersonalizeFromConfig(JSON.stringify(DEFAULT_STYLE));
+  post({ action: 'save_popup_style', popup_style_json: '' });
+  showToast('已恢复默认外观');
+};
 
 (() => {
-  const input = document.getElementById('translateInput');
-  input.placeholder = '输入要翻译的单词、短语或句子…\n按 Ctrl + Enter 快速翻译；英文单词会优先匹配已安装的离线词典。';
+  syncEnterPrompt();
   renderTranslate();
 })();
 
@@ -1467,8 +2067,23 @@ if (window.chrome && window.chrome.webview) {
       state = msg;
       renderDicts();
       renderVocab();
-      renderHistory();
+      if (!histPaging.filter) {
+        histPaging.items = msg.history || [];
+        histPaging.total = msg.history_total != null ? msg.history_total : histPaging.items.length;
+        histPaging.loading = false;
+        renderHistory();
+      }
       renderConfig();
+    } else if (msg.type === 'history_page') {
+      if ((msg.filter || '') !== histPaging.filter) return;
+      histPaging.loading = false;
+      histPaging.total = msg.total || 0;
+      if ((msg.offset || 0) === 0) {
+        histPaging.items = msg.items || [];
+      } else {
+        histPaging.items = histPaging.items.concat(msg.items || []);
+      }
+      renderHistory();
     } else if (msg.type === 'input_result') {
       translateView.loading = false;
       translateView.result = msg;

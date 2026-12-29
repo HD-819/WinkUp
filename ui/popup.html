@@ -170,11 +170,11 @@
     background: var(--bg-sheen), var(--bg);
     border: 1px solid var(--border);
     box-shadow: inset 0 0.5px 0 var(--inner-glow), 0 0 0 1px var(--outer-border);
-    border-radius: 14px;
+    border-radius: var(--card-radius, 14px);
     display: flex;
     flex-direction: column;
     min-height: 100vh;
-    max-height: 540px;
+    max-height: var(--card-max-h, 540px);
     width: 372px; /* fixed final layout width: content never reflows while the shell blooms */
     opacity: 0;
     transform: scale(0.86);
@@ -436,6 +436,41 @@
     text-transform: uppercase;
     letter-spacing: 0.02em;
   }
+  .privacy-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 4px 0 2px;
+  }
+  .privacy-note {
+    font-size: calc(11.5px * var(--fs));
+    color: var(--text-sec);
+    line-height: 1.5;
+  }
+  .privacy-req-btn {
+    align-self: flex-start;
+    padding: 5px 12px;
+    border-radius: 7px;
+    border: none;
+    background: var(--accent);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: calc(11.5px * var(--fs-ui));
+    font-weight: 600;
+    cursor: pointer;
+    transition: filter 0.14s ease, transform 0.12s ease;
+  }
+  .privacy-req-btn:hover { filter: brightness(1.08); }
+  .privacy-req-btn:active { transform: scale(0.96); }
+
+  html.layout-compact .top-section { padding: 7px 10px 5px; }
+  html.layout-compact .detail-section { padding: 5px 10px 6px; }
+  html.layout-compact .footer { padding: 4px 8px; }
+  html.layout-relaxed .top-section { padding: 14px 16px 11px; }
+  html.layout-relaxed .detail-section { padding: 11px 16px 13px; }
+  html.layout-relaxed .summary-row,
+  html.layout-relaxed .detail-group { line-height: 1.72; }
+
   .err-msg { color: var(--text-sec); font-size: calc(12px * var(--fs)); padding: 4px 0; }
   .loading-msg {
     display: inline-flex;
@@ -581,7 +616,67 @@ function highlightWordInSentence(sentence, query) {
   return safe.replace(pattern, '<strong class="hl">$1</strong>');
 }
 
+let customStyle = {};
+
+function hexToRgba(hex, alpha) {
+  if (!hex || hex[0] !== '#' || (hex.length !== 7 && hex.length !== 4)) return '';
+  let r, g, b;
+  if (hex.length === 7) {
+    r = parseInt(hex.slice(1, 3), 16);
+    g = parseInt(hex.slice(3, 5), 16);
+    b = parseInt(hex.slice(5, 7), 16);
+  } else {
+    r = parseInt(hex[1] + hex[1], 16);
+    g = parseInt(hex[2] + hex[2], 16);
+    b = parseInt(hex[3] + hex[3], 16);
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function applyPersonalization(rawJson) {
+  const html = document.documentElement;
+  let s = {};
+  try { if (rawJson) s = JSON.parse(rawJson); } catch (_) { s = {}; }
+  customStyle = s || {};
+
+  const setOrClear = (prop, val) => {
+    if (val) html.style.setProperty(prop, val);
+    else html.style.removeProperty(prop);
+  };
+  setOrClear('--text', s.text_color || '');
+  setOrClear('--text-detail', s.text_color || '');
+  setOrClear('--text-sec', s.sec_color || '');
+  setOrClear('--accent', s.accent_color || '');
+  setOrClear('--pos-text', s.accent_color || '');
+  setOrClear('--card-radius', s.radius ? (s.radius + 'px') : '');
+  setOrClear('--card-max-h', s.max_height ? (s.max_height + 'px') : '');
+
+  if (s.bg_color || s.bg_opacity !== undefined) {
+    const op = s.bg_opacity !== undefined ? Math.max(0, Math.min(0.96, Number(s.bg_opacity) / 100)) : 0.14;
+    const baseHex = s.bg_color || (html.getAttribute('data-theme') === 'dark' ? '#16161c' : '#ffffff');
+    const rgba = hexToRgba(baseHex, op.toFixed(2));
+    if (rgba) html.style.setProperty('--bg', rgba);
+  } else {
+    html.style.removeProperty('--bg');
+  }
+
+  const enFont = s.en_font || '"Times New Roman", Times';
+  const zhFont = s.zh_font || '"PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI"';
+  document.body.style.fontFamily = `${enFont}, ${zhFont}, serif`;
+  document.getElementById('wordTitle').style.fontFamily = `${enFont}, ${zhFont}, serif`;
+
+  html.classList.remove('layout-compact', 'layout-relaxed');
+  if (s.layout === 'compact') html.classList.add('layout-compact');
+  else if (s.layout === 'relaxed') html.classList.add('layout-relaxed');
+
+  const footer = document.querySelector('.footer');
+  if (footer) footer.style.display = (s.show_footer === false) ? 'none' : 'flex';
+}
+
 function desiredWidth() {
+  if (customStyle && customStyle.width) {
+    return Math.min(520, Math.max(280, Number(customStyle.width)));
+  }
   return (currentData && !currentData.is_word && (currentData.query || '').length > 36) ? 420 : 372;
 }
 
@@ -592,6 +687,7 @@ function resizeToFit() {
   const lineH = document.getElementById('hairline').style.display === 'none' ? 0 : 1;
   const detEl = document.getElementById('detailSection');
   let detH = 0;
+  const maxCardH = (customStyle && customStyle.max_height) ? Math.min(680, Math.max(260, Number(customStyle.max_height))) : 548;
   if (detEl.style.display !== 'none') {
     // Measure intrinsic content only: the live window's height (and flex:1 / min-height:100vh)
     // must not inflate the detail area, otherwise short results leave a large empty gap.
@@ -603,11 +699,13 @@ function resizeToFit() {
       ? 0
       : dictBar.offsetHeight + (parseFloat(barCs.marginBottom) || 0);
     const bodyH = document.getElementById('detailBody').scrollHeight;
-    detH = Math.min(330, Math.ceil(barH + bodyH + padV));
+    const maxDetH = Math.max(80, maxCardH - topH - lineH - document.querySelector('.footer').offsetHeight - 8);
+    detEl.style.maxHeight = maxDetH + 'px';
+    detH = Math.min(maxDetH, Math.ceil(barH + bodyH + padV));
   }
   const footH = document.querySelector('.footer').offsetHeight;
   const total = topH + lineH + detH + footH + 6;
-  const h = Math.min(548, Math.max(96, Math.ceil(total)));
+  const h = Math.min(maxCardH, Math.max(96, Math.ceil(total)));
   post({ action: 'resize', width: desiredWidth(), height: h });
 }
 
@@ -658,6 +756,28 @@ function renderEntry() {
     document.getElementById('ttsSwitchBtn').style.display = 'none';
     hairline.style.display = 'none';
     detailSection.style.display = 'none';
+
+    if (currentData && currentData.privacy_confirm) {
+      const box = document.createElement('div');
+      box.className = 'privacy-box';
+      const note = document.createElement('div');
+      note.className = 'privacy-note';
+      note.textContent = '隐私模式已开启：本地词典未匹配到释义，文本尚未发送至在线服务器。';
+      const reqBtn = document.createElement('button');
+      reqBtn.className = 'privacy-req-btn';
+      reqBtn.textContent = '请求在线查询';
+      reqBtn.onclick = () => {
+        reqBtn.disabled = true;
+        reqBtn.textContent = '正在请求在线翻译…';
+        post({ action: 'confirm_online_lookup', query: currentData.query });
+      };
+      box.appendChild(note);
+      box.appendChild(reqBtn);
+      summaryList.appendChild(box);
+      resizeToFit();
+      return;
+    }
+
     const d = document.createElement('div');
     d.className = 'err-msg';
     if (currentData && currentData.pending_online && !currentData.error) {
@@ -672,7 +792,8 @@ function renderEntry() {
   }
 
   const e = currentData.entries[activeTabIdx] || currentData.entries[0];
-  document.getElementById('ttsSwitchBtn').style.display = 'inline-flex';
+  const allowTts = customStyle.show_tts !== false;
+  document.getElementById('ttsSwitchBtn').style.display = allowTts ? 'inline-flex' : 'none';
   updateTtsChip();
 
   // Sentence / Paragraph mode: keep the ENTIRE translation unified below the hairline (never split!)
@@ -696,13 +817,13 @@ function renderEntry() {
   }
 
   // Word mode: Phonetic + Speaker inline with word
-  if (e.phonetic) {
+  if (e.phonetic && customStyle.show_phonetic !== false) {
     phoneticText.textContent = `/${e.phonetic}/`;
     phoneticText.style.display = 'inline';
   } else {
     phoneticText.style.display = 'none';
   }
-  speakBtn.style.display = currentData.is_word ? 'inline-flex' : 'none';
+  speakBtn.style.display = (currentData.is_word && customStyle.show_tts !== false) ? 'inline-flex' : 'none';
 
   // Top section: concise translation + POS badges
   const parsed = parsePosLines(e.translation || '');
@@ -711,7 +832,7 @@ function renderEntry() {
   summaryItems.forEach(item => {
     const row = document.createElement('div');
     row.className = 'summary-row';
-    if (item.pos) {
+    if (item.pos && customStyle.show_pos !== false) {
       const b = document.createElement('span');
       b.className = 'pos-badge';
       b.textContent = item.pos;
@@ -733,19 +854,19 @@ function renderEntry() {
     parsed.slice(2).forEach(item => {
       const div = document.createElement('div');
       div.className = 'detail-item';
-      div.textContent = (item.pos ? item.pos + ' ' : '') + item.text;
+      div.textContent = (item.pos && customStyle.show_pos !== false ? item.pos + ' ' : '') + item.text;
       detailBody.appendChild(div);
     });
   }
 
-  // English-English detailed definition (like macOS Dictionary)
-  if (e.definition && e.translation) {
+  // English-English detailed definition
+  if (customStyle.show_definition !== false && e.definition && e.translation) {
     hasDetails = true;
     const def = document.createElement('div');
     def.className = 'detail-en';
     def.textContent = e.definition;
     detailBody.appendChild(def);
-  } else if (e.definition && !e.translation && e.definition.includes('\n')) {
+  } else if (customStyle.show_definition !== false && e.definition && !e.translation && e.definition.includes('\n')) {
     hasDetails = true;
     const def = document.createElement('div');
     def.className = 'detail-en';
@@ -754,7 +875,7 @@ function renderEntry() {
   }
 
   // Bilingual example sentences
-  if (e.examples && e.examples.length > 0) {
+  if (customStyle.show_examples !== false && e.examples && e.examples.length > 0) {
     hasDetails = true;
     const exBox = document.createElement('div');
     exBox.className = 'examples-block';
@@ -781,7 +902,7 @@ function renderEntry() {
   }
 
   // Word forms (exchange)
-  const exStr = formatExchange(e.exchange);
+  const exStr = customStyle.show_exchange !== false ? formatExchange(e.exchange) : '';
   if (exStr) {
     hasDetails = true;
     const ex = document.createElement('div');
@@ -791,7 +912,7 @@ function renderEntry() {
   }
 
   // Tags (CET4 / IELTS / CS)
-  if (e.tag) {
+  if (customStyle.show_tags !== false && e.tag) {
     const list = e.tag.split(/\s+/).filter(Boolean).slice(0, 6);
     if (list.length) {
       hasDetails = true;
@@ -848,6 +969,7 @@ function renderResult(data) {
   // Treat any follow-up message for the same query ("解析中…" -> local/online result)
   // as an in-place update so .card NEVER gets stripped back to opacity: 0 (blank popup!).
   const isUpdate = (prevKey !== '' && prevKey === newKey);
+  if (!isUpdate) stopPronunciation();
 
   currentData = data;
   activeTabIdx = 0;
@@ -859,6 +981,7 @@ function renderResult(data) {
     document.documentElement.removeAttribute('data-theme');
   }
   applyDisplaySettings(data);
+  applyPersonalization(data.popup_style_json);
 
   clearTimeout(renderResult._revealGuard);
   if (!isUpdate) {
@@ -921,7 +1044,10 @@ function updateNoHistoryButton(skipped, globalIncognito) {
   }
 }
 
-document.getElementById('closeBtn').onclick = () => post({ action: 'close' });
+document.getElementById('closeBtn').onclick = () => {
+  stopPronunciation();
+  post({ action: 'close' });
+};
 document.getElementById('consoleBtn').onclick = () => post({ action: 'open_console' });
 
 document.getElementById('pinBtn').onclick = () => {
@@ -938,15 +1064,43 @@ document.getElementById('header').addEventListener('mousedown', (e) => {
 });
 
 const TTS_CYCLE = [
-  { id: 'auto',      chip: '自动' },
-  { id: 'youdao_us', chip: '美音' },
-  { id: 'youdao_uk', chip: '英音' },
-  { id: 'baidu',     chip: '百度' },
-  { id: 'google',    chip: 'Google' },
-  { id: 'system',    chip: '离线' }
+  { id: 'auto',         chip: '自动' },
+  { id: 'youdao_us',    chip: '有道美音' },
+  { id: 'youdao_uk',    chip: '有道英音' },
+  { id: 'baidu',        chip: '百度自然' },
+  { id: 'baidu_uk',     chip: '百度英音' },
+  { id: 'baidu_fast',   chip: '百度轻快' },
+  { id: 'youdao_multi', chip: '有道多语' },
+  { id: 'google',       chip: 'Google' },
+  { id: 'system',       chip: '离线语音' }
 ];
 let currentTtsSource = 'auto';
 let activeAudio = null;
+let activeTtsTimer = null;
+let ttsPlaySeq = 0;
+
+function stopPronunciation() {
+  ttsPlaySeq++;
+  if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; }
+  if (activeAudio) {
+    try {
+      activeAudio.onplaying = activeAudio.onended = activeAudio.onerror = null;
+      activeAudio.pause();
+      activeAudio.src = '';
+    } catch (_) {}
+    activeAudio = null;
+  }
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  }
+  const btn = document.getElementById('speakBtn');
+  if (btn) btn.classList.remove('active');
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopPronunciation();
+});
+window.addEventListener('pagehide', stopPronunciation);
 
 function updateTtsChip() {
   const src = (currentData && currentData.tts_source) ? currentData.tts_source : currentTtsSource;
@@ -956,55 +1110,102 @@ function updateTtsChip() {
   if (el) el.textContent = item.chip;
 }
 
+function detectTtsLang(text) {
+  if (/[\u3040-\u30ff]/.test(text)) return 'ja';
+  if (/[\uac00-\ud7af]/.test(text)) return 'ko';
+  if (/[\u4e00-\u9fff]/.test(text)) return 'zh';
+  return 'en';
+}
+
 function buildTtsUrl(source, text) {
-  const isZh = /[\u4e00-\u9fa5]/.test(text);
+  const lang = detectTtsLang(text);
   const enc = encodeURIComponent(text.slice(0, 180));
-  if (source === 'youdao_us') return `https://dict.youdao.com/dictvoice?audio=${enc}&type=2`;
-  if (source === 'youdao_uk') return `https://dict.youdao.com/dictvoice?audio=${enc}&type=1`;
-  if (source === 'baidu')     return `https://fanyi.baidu.com/gettts?lan=${isZh ? 'zh' : 'en'}&text=${enc}&spd=3&source=web`;
-  if (source === 'google')    return `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${isZh ? 'zh-CN' : 'en'}&q=${enc}`;
+  if (source === 'youdao_us') {
+    if (lang === 'zh') return `https://dict.youdao.com/dictvoice?audio=${enc}&le=zh`;
+    return `https://dict.youdao.com/dictvoice?audio=${enc}&type=2`;
+  }
+  if (source === 'youdao_uk') {
+    if (lang === 'zh') return `https://dict.youdao.com/dictvoice?audio=${enc}&le=zh`;
+    return `https://dict.youdao.com/dictvoice?audio=${enc}&type=1`;
+  }
+  if (source === 'youdao_multi') {
+    const le = lang === 'ja' ? 'jap' : (lang === 'ko' ? 'ko' : (lang === 'zh' ? 'zh' : 'en'));
+    return `https://dict.youdao.com/dictvoice?audio=${enc}&le=${le}`;
+  }
+  if (source === 'baidu') {
+    const lan = lang === 'zh' ? 'zh' : 'en';
+    return `https://fanyi.baidu.com/gettts?lan=${lan}&text=${enc}&spd=4&source=web`;
+  }
+  if (source === 'baidu_uk') {
+    const lan = lang === 'zh' ? 'zh' : 'uk';
+    return `https://fanyi.baidu.com/gettts?lan=${lan}&text=${enc}&spd=4&source=web`;
+  }
+  if (source === 'baidu_fast') {
+    const lan = lang === 'zh' ? 'zh' : 'en';
+    return `https://fanyi.baidu.com/gettts?lan=${lan}&text=${enc}&spd=5&source=web`;
+  }
+  if (source === 'google') {
+    const tl = lang === 'zh' ? 'zh-CN' : (lang === 'ja' ? 'ja' : (lang === 'ko' ? 'ko' : 'en'));
+    return `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${tl}&q=${enc}`;
+  }
   return '';
 }
 
-function playSystemSpeech(text, onEnd) {
+function playSystemSpeech(text, seq, onEnd) {
   if (!('speechSynthesis' in window)) { if (onEnd) onEnd(); return; }
   window.speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = /[\u4e00-\u9fa5]/.test(text) ? 'zh-CN' : 'en-US';
-  u.onend = u.onerror = () => { if (onEnd) onEnd(); };
+  const lang = detectTtsLang(text);
+  u.lang = lang === 'zh' ? 'zh-CN' : (lang === 'ja' ? 'ja-JP' : (lang === 'ko' ? 'ko-KR' : 'en-US'));
+  u.rate = 0.96;
+  // Prefer natural/neural system voices over robotic legacy voices
+  const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+  const prefix = u.lang.slice(0, 2).toLowerCase();
+  const preferred = voices.find(v => v.lang.toLowerCase().startsWith(prefix) && /Natural|Xiaoxiao|Yunxi|Aria|Jenny|Guy|Neural/i.test(v.name))
+    || voices.find(v => v.lang.toLowerCase().startsWith(prefix));
+  if (preferred) u.voice = preferred;
+  u.onend = u.onerror = () => { if (seq === ttsPlaySeq && onEnd) onEnd(); };
   window.speechSynthesis.speak(u);
 }
 
 function playPronunciation(text) {
   if (!text) return;
+  stopPronunciation();
+  const seq = ttsPlaySeq;
   const btn = document.getElementById('speakBtn');
-  if (activeAudio) { try { activeAudio.pause(); } catch (_) {} activeAudio = null; }
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
 
   const region = (currentData && currentData.region) || 'cn';
-  const isLong = text.length > 45;
+  const lang = detectTtsLang(text);
+  const isLong = text.length > 40;
   let chain = [];
   if (currentTtsSource === 'system') {
     chain = ['system'];
   } else if (currentTtsSource === 'auto') {
-    chain = region === 'cn'
-      ? (isLong ? ['baidu', 'youdao_us', 'google', 'system'] : ['youdao_us', 'baidu', 'google', 'system'])
-      : ['google', 'youdao_us', 'baidu', 'system'];
+    if (lang === 'ja' || lang === 'ko') {
+      chain = ['youdao_multi', 'google', 'system'];
+    } else if (lang === 'zh') {
+      chain = region === 'cn' ? ['baidu', 'youdao_us', 'google', 'system'] : ['google', 'baidu', 'youdao_us', 'system'];
+    } else {
+      chain = region === 'cn'
+        ? (isLong ? ['baidu', 'baidu_uk', 'youdao_us', 'google', 'system'] : ['youdao_us', 'baidu', 'google', 'system'])
+        : ['google', 'youdao_us', 'baidu', 'system'];
+    }
   } else {
-    const rest = (region === 'cn' ? ['youdao_us', 'baidu', 'google', 'system'] : ['google', 'youdao_us', 'baidu', 'system'])
+    const rest = (region === 'cn' ? ['baidu', 'youdao_us', 'google', 'system'] : ['google', 'youdao_us', 'baidu', 'system'])
       .filter(x => x !== currentTtsSource);
     chain = [currentTtsSource, ...rest];
   }
 
   btn.classList.add('active');
-  const finish = () => btn.classList.remove('active');
+  const finish = () => { if (seq === ttsPlaySeq) btn.classList.remove('active'); };
 
   let idx = 0;
   const tryNext = () => {
+    if (seq !== ttsPlaySeq) return;
     if (idx >= chain.length) { finish(); return; }
     const src = chain[idx++];
     if (src === 'system') {
-      playSystemSpeech(text, finish);
+      playSystemSpeech(text, seq, finish);
       return;
     }
     const url = buildTtsUrl(src, text);
@@ -1012,13 +1213,13 @@ function playPronunciation(text) {
     const audio = new Audio(url);
     activeAudio = audio;
     let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) { settled = true; try { audio.pause(); } catch (_) {} tryNext(); }
-    }, 2600);
-    audio.onplaying = () => { clearTimeout(timer); };
-    audio.onended = () => { clearTimeout(timer); settled = true; finish(); };
-    audio.onerror = () => { clearTimeout(timer); if (!settled) { settled = true; tryNext(); } };
-    audio.play().catch(() => { clearTimeout(timer); if (!settled) { settled = true; tryNext(); } });
+    activeTtsTimer = setTimeout(() => {
+      if (!settled && seq === ttsPlaySeq) { settled = true; try { audio.pause(); audio.src = ''; } catch (_) {} tryNext(); }
+    }, 2800);
+    audio.onplaying = () => { if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; } };
+    audio.onended = () => { if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; } settled = true; finish(); };
+    audio.onerror = () => { if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; } if (!settled && seq === ttsPlaySeq) { settled = true; tryNext(); } };
+    audio.play().catch(() => { if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; } if (!settled && seq === ttsPlaySeq) { settled = true; tryNext(); } });
   };
   tryNext();
 }
@@ -1094,6 +1295,7 @@ if (window.chrome && window.chrome.webview) {
     } else if (msg.type === 'reveal') {
       document.getElementById('card').classList.add('visible');
     } else if (msg.type === 'reset_anim') {
+      stopPronunciation();
       document.getElementById('card').classList.remove('visible');
     }
   });

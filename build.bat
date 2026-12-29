@@ -21,9 +21,9 @@ if errorlevel 1 exit /b 1
 echo [3/3] Compiling WinkUp C++20 sources...
 cl /nologo /std:c++20 /O2 /MD /EHsc /utf-8 /W3 /DUNICODE /D_UNICODE ^
     /Ithird_party\webview2 /Ithird_party\sqlite /Ithird_party\json ^
-    src\main.cpp src\storage.cpp src\dict_manager.cpp src\selection.cpp src\hook.cpp src\webview_host.cpp ^
+    src\main.cpp src\storage.cpp src\dict_manager.cpp src\selection.cpp src\hook.cpp src\webview_host.cpp src\ocr.cpp ^
     build\app.res build\sqlite3.obj third_party\webview2\WebView2LoaderStatic.lib ^
-    user32.lib gdi32.lib shell32.lib comdlg32.lib ole32.lib oleaut32.lib advapi32.lib dwmapi.lib winhttp.lib psapi.lib shlwapi.lib version.lib ^
+    user32.lib gdi32.lib msimg32.lib shell32.lib comdlg32.lib ole32.lib oleaut32.lib advapi32.lib dwmapi.lib winhttp.lib psapi.lib shlwapi.lib version.lib ^
     /Fe:WinkUp.exe /Fobuild\ /link /SUBSYSTEM:WINDOWS
 
 if errorlevel 1 exit /b 1

@@ -166,7 +166,7 @@ static std::string try_clipboard_fallback() {
     send_ctrl_c();
 
     std::wstring captured;
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 14; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         if (GetClipboardSequenceNumber() != seq_before) {
             get_clipboard_unicode(captured);
@@ -179,7 +179,7 @@ static std::string try_clipboard_fallback() {
         set_clipboard_unicode(saved);
     }
 
-    return utf::trim(utf::to_utf8(captured));
+    return utf::normalize_pdf_text(utf::to_utf8(captured));
 }
 
 std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor) {

@@ -1296,7 +1296,7 @@
       <div>
         <h1 class="hero-title">WinkUp</h1>
         <p class="hero-desc" data-i18n="heroDesc">
-          Windows 全局划词翻译工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>28 MB</strong>）。支持 77 万词离线词典一键下载、国内直连/海外/大模型长句翻译、全球 5 路真人发音热切换与原生毛玻璃动效。
+          Windows 全局划词翻译与截图 OCR 工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>30 MB</strong>）。支持本地离线截图识别、8 语种 77 万+ 离线词典一键下载、隐私联网二次确认、弹窗全项个性化实时预览与全球 5 路发音热切换。
         </p>
 
         <div class="hero-cta">
@@ -1315,10 +1315,10 @@
         </div>
 
         <div class="hero-specs">
-          <div class="spec-chip"><strong>v1.0.0</strong></div>
+          <div class="spec-chip"><strong>v1.1.0</strong></div>
           <div class="spec-chip">Windows 10 / 11 x64</div>
-          <div class="spec-chip">1.39 MB Setup</div>
-          <div class="spec-chip">~28 MB RAM</div>
+          <div class="spec-chip">1.43 MB Setup</div>
+          <div class="spec-chip">~30 MB RAM</div>
           <div class="spec-chip">MIT</div>
         </div>
       </div>
@@ -1364,12 +1364,12 @@
     <!-- Key metrics strip -->
     <div class="metrics-strip reveal">
       <div class="tilt-card metric-card">
-        <span class="metric-num">1.39 MB</span>
-        <span class="metric-name" data-i18n="m1">单文件安装包 / 约 28 MB 常驻</span>
+        <span class="metric-num">1.43 MB</span>
+        <span class="metric-name" data-i18n="m1">单文件安装包 / 约 30 MB 常驻</span>
       </div>
       <div class="tilt-card metric-card">
         <span class="metric-num" data-i18n="m2Val">77 万+</span>
-        <span class="metric-name" data-i18n="m2Label">离线词条 / 多地区在线源</span>
+        <span class="metric-name" data-i18n="m2Label">8 语种离线词库 / 本地离线 OCR</span>
       </div>
       <div class="tilt-card metric-card">
         <span class="metric-num" data-i18n="m3Val">5 路</span>
@@ -1391,7 +1391,17 @@
             </svg>
           </div>
           <h3 class="feature-title" data-i18n="f1Title">轻量化，低内存占用</h3>
-          <p class="feature-body" data-i18n="f1Body">原生 C++20 打造，单文件安装包仅 1.39 MB；托盘常驻约 28 MB，控制台静默关闭即彻底释放界面内存。</p>
+          <p class="feature-body" data-i18n="f1Body">原生 C++20 打造，单文件安装包仅 1.43 MB；托盘常驻约 30 MB，控制台关闭即释放界面内存，历史记录默认前 20 条懒加载滚动无卡顿。</p>
+        </article>
+        <article class="tilt-card feature-card">
+          <div class="feature-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/>
+              <rect x="8" y="8" width="8" height="8" rx="1"/>
+            </svg>
+          </div>
+          <h3 class="feature-title" data-i18n="f5Title">本地离线截图 OCR 识别</h3>
+          <p class="feature-body" data-i18n="f5Body">快捷键或左右鼠标键同时按下，全屏变暗拉框即刻调用本地轻量 OCR 模型识别文字并直出翻译；作为可选拓展包按需在下载中心安装，零云端上传。</p>
         </article>
         <article class="tilt-card feature-card">
           <div class="feature-icon">
@@ -1400,8 +1410,30 @@
               <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
             </svg>
           </div>
-          <h3 class="feature-title" data-i18n="f2Title">离线词典 + 全球多源翻译</h3>
-          <p class="feature-body" data-i18n="f2Body">内置 77 万词 ECDICT 离线库一键下载与本地导入；长句自动合并 PDF 断行，支持国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。</p>
+          <h3 class="feature-title" data-i18n="f2Title">多语种离线词典 + 全球多源翻译</h3>
+          <p class="feature-body" data-i18n="f2Body">内置 77 万词 ECDICT、Webster 及中日韩德法西意离线词库一键下载；自动词形还原与 PDF 断行/扫描空格修复，支持国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。</p>
+        </article>
+        <article class="tilt-card feature-card">
+          <div class="feature-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/>
+              <path d="M9.5 12l1.8 1.8L15 10"/>
+            </svg>
+          </div>
+          <h3 class="feature-title" data-i18n="f6Title">隐私模式与高效输入翻译</h3>
+          <p class="feature-body" data-i18n="f6Body">输入翻译支持 Enter 直接翻译 / Ctrl+Enter 换行一键切换；同页内置「无痕模式」与「隐私模式」——隐私模式下本地未命中将先询问确认，点击后才联网发送文本。</p>
+        </article>
+        <article class="tilt-card feature-card">
+          <div class="feature-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <circle cx="12" cy="12" r="9"/>
+              <circle cx="9" cy="10" r="1.2" fill="currentColor"/>
+              <circle cx="14.5" cy="9" r="1.2" fill="currentColor"/>
+              <circle cx="15" cy="14" r="1.2" fill="currentColor"/>
+            </svg>
+          </div>
+          <h3 class="feature-title" data-i18n="f4Title">弹窗深度个性化与实时预览</h3>
+          <p class="feature-body" data-i18n="f4Body">全新个性化设置页支持自定义弹窗各区块颜色、字体、字号、排版、尺寸、透明度与展示内容，右侧实时预览窗口所见即所得，搭配原生 Acrylic 毛玻璃与 VSync 展开动效。</p>
         </article>
         <article class="tilt-card feature-card">
           <div class="feature-icon">
@@ -1410,18 +1442,8 @@
               <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
             </svg>
           </div>
-          <h3 class="feature-title" data-i18n="f3Title">多源真人发音与生词本</h3>
-          <p class="feature-body" data-i18n="f3Body">内置有道美音/英音、百度语音、Google TTS 与系统离线语音 5 路自动容灾，弹窗内一键热切换；支持生词本导出 CSV / Anki 与「不计入历史」。</p>
-        </article>
-        <article class="tilt-card feature-card">
-          <div class="feature-icon">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-              <rect x="3" y="4" width="18" height="14" rx="1.5"/>
-              <path d="M8 20h8M12 18v2"/>
-            </svg>
-          </div>
-          <h3 class="feature-title" data-i18n="f4Title">Windows 原生精准取词与毛玻璃</h3>
-          <p class="feature-body" data-i18n="f4Body">针对 Windows 10/11 高 DPI、PDF 与浏览器精准取词优化，搭配原生 Acrylic 毛玻璃、VSync 光标处平滑展开与首次地区引导。</p>
+          <h3 class="feature-title" data-i18n="f3Title">5 路真人发音容灾与生词本</h3>
+          <p class="feature-body" data-i18n="f3Body">内置有道美音/英音、百度语音、Google TTS 与系统离线语音 5 路自动容灾，弹窗内一键热切换；支持生词本导出 CSV / Anki 与全量极速历史检索。</p>
         </article>
       </div>
     </section>
@@ -1429,7 +1451,7 @@
     <!-- Trigger Modes -->
     <section class="band reveal" id="triggers">
       <div class="band-head">
-        <h2 class="band-title" data-i18n="hTriggers">三种触发方式</h2>
+        <h2 class="band-title" data-i18n="hTriggers">多种触发方式</h2>
       </div>
       <div class="grid-3">
         <article class="tilt-card trigger-card">
@@ -1448,18 +1470,18 @@
             <span>→</span>
             <span class="keycap" data-i18n="t2Key">停顿 350ms</span>
           </div>
-          <h3 class="trigger-title" data-i18n="t2Title">划词末尾停顿长按</h3>
-          <p class="trigger-body" data-i18n="t2Body">拖选结束手不松开停顿 350ms（选区稳定校验防误弹），窗口直接从光标处丝滑展开。</p>
+          <h3 class="trigger-title" data-i18n="t2Title">划词停顿 / 中键触发</h3>
+          <p class="trigger-body" data-i18n="t2Body">拖选末尾停顿 350ms 自动展开，也可开启鼠标中键点击触发；点击卡片外任意位置即刻关闭。</p>
         </article>
 
         <article class="tilt-card trigger-card">
           <div class="trigger-visual">
-            <span class="select-mock">word</span>
+            <span class="select-mock">OCR</span>
             <span>→</span>
-            <span class="keycap" data-i18n="t3Key">中键 / 悬停</span>
+            <span class="keycap" data-i18n="t3Key">Alt+S / 左右键同按</span>
           </div>
-          <h3 class="trigger-title" data-i18n="t3Title">鼠标中键或悬停长按</h3>
-          <p class="trigger-body" data-i18n="t3Body">可选开启鼠标中键点击触发，或在已有选区/单词上原地长按；点击卡片外任意位置即刻关闭。</p>
+          <h3 class="trigger-title" data-i18n="t3Title">截图离线 OCR 框选</h3>
+          <p class="trigger-body" data-i18n="t3Body">快捷键（Alt+S / Ctrl+Shift+S / F2）或左右鼠标键同时按下，全屏变暗框选图片/PDF/视频字幕，本地识别直出翻译。</p>
         </article>
       </div>
     </section>
@@ -1467,21 +1489,21 @@
     <!-- Dictionaries -->
     <section class="band reveal" id="dictionaries">
       <div class="band-head">
-        <h2 class="band-title" data-i18n="hDict">词典下载与导入</h2>
+        <h2 class="band-title" data-i18n="hDict">下载中心：可选功能与词典</h2>
       </div>
       <div class="dict-layout">
         <div class="steps-stack">
           <div class="tilt-card step-item">
             <span class="step-num">01</span>
-            <span class="step-text" data-i18n="step1">在控制台「词典下载中心」一键下载内置 77 万词 ECDICT / Webster 词库。</span>
+            <span class="step-text" data-i18n="step1">下载中心分为「可选功能」与「离线词典」两大分区并支持目录直达，按需一键安装截图 OCR 拓展包。</span>
           </div>
           <div class="tilt-card step-item">
             <span class="step-num">02</span>
-            <span class="step-text" data-i18n="step2">也可点击「导入本地词典」，自动解析并构建毫秒级 SQLite 索引。</span>
+            <span class="step-text" data-i18n="step2">内置 77 万词 ECDICT、Webster 与中日韩德法西意词库一键下载，也可导入本地词典自动构建毫秒级 SQLite 索引。</span>
           </div>
           <div class="tilt-card step-item">
             <span class="step-num">03</span>
-            <span class="step-text" data-i18n="step3">自由开关词典与多地区在线引擎，单词离线直出、长句自动连贯翻译。</span>
+            <span class="step-text" data-i18n="step3">自由开关离线词典、隐私联网确认与多地区在线引擎，单词离线直出、长句自动连贯翻译。</span>
           </div>
         </div>
 
@@ -1624,9 +1646,9 @@
       <div class="dl-left">
         <h2 data-i18n="dlHeading">下载 WinkUp</h2>
         <div class="dl-meta">
-          <span data-i18n="dlVer">v1.0.0</span>
+          <span data-i18n="dlVer">v1.1.0</span>
           <span>Windows 10 / 11 x64</span>
-          <span data-i18n="dlSize">WinkUp_Setup.exe · 1.39 MB</span>
+          <span data-i18n="dlSize">WinkUp_Setup.exe · 1.43 MB</span>
           <span data-i18n="dlLic">MIT License</span>
         </div>
       </div>
@@ -1649,7 +1671,7 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <span data-i18n="footerText">WinkUp v1.0.0 · Windows 全局划词翻译工具（轻量化，低内存占用）</span>
+      <span data-i18n="footerText">WinkUp v1.1.0 · Windows 全局划词翻译与离线 OCR 工具（轻量化，常驻约 30 MB）</span>
       <button class="footer-lang" id="footerLangLink" type="button" data-i18n="footerLang">Switch to English</button>
     </div>
   </footer>
@@ -1677,36 +1699,40 @@
         navDict: "词典导入",
         navShots: "界面预览",
         navDownload: "下载",
-        heroDesc: "Windows 全局划词翻译工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>28 MB</strong>）。支持 77 万词离线词典一键下载、国内直连/海外/大模型长句翻译、全球 5 路真人发音热切换与原生毛玻璃动效。",
+        heroDesc: "Windows 全局划词翻译与截图 OCR 工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>30 MB</strong>）。支持本地离线截图识别、8 语种 77 万+ 离线词典一键下载、隐私联网二次确认、弹窗全项个性化实时预览与全球 5 路发音热切换。",
         btnDownload: "下载 Windows 安装包",
         btnGithub: "GitHub 仓库",
-        m1: "单文件安装包 / 约 28 MB 常驻",
+        m1: "单文件安装包 / 约 30 MB 常驻",
         m2Val: "77 万+",
-        m2Label: "离线词条 / 多地区在线源",
+        m2Label: "8 语种离线词库 / 本地离线 OCR",
         m3Val: "5 路",
         m3Label: "全球容灾发音热切换",
         hFeatures: "核心特性",
         f1Title: "轻量化，低内存占用",
-        f1Body: "原生 C++20 打造，单文件安装包仅 1.39 MB；托盘常驻约 28 MB，控制台静默关闭即彻底释放界面内存。",
-        f2Title: "离线词典 + 全球多源翻译",
-        f2Body: "内置 77 万词 ECDICT 离线库一键下载与本地导入；长句自动合并 PDF 断行，支持国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。",
-        f3Title: "多源真人发音与生词本",
-        f3Body: "内置有道美音/英音、百度语音、Google TTS 与系统离线语音 5 路自动容灾，弹窗内一键热切换；支持生词本导出 CSV / Anki 与「不计入历史」。",
-        f4Title: "Windows 原生精准取词与毛玻璃",
-        f4Body: "针对 Windows 10/11 高 DPI、PDF 与浏览器精准取词优化，搭配原生 Acrylic 毛玻璃、VSync 光标处平滑展开与首次地区引导。",
-        hTriggers: "三种触发方式",
+        f1Body: "原生 C++20 打造，单文件安装包仅 1.43 MB；托盘常驻约 30 MB，控制台关闭即释放界面内存，历史记录默认前 20 条懒加载滚动无卡顿。",
+        f5Title: "本地离线截图 OCR 识别",
+        f5Body: "快捷键或左右鼠标键同时按下，全屏变暗拉框即刻调用本地轻量 OCR 模型识别文字并直出翻译；作为可选拓展包按需在下载中心安装，零云端上传。",
+        f2Title: "多语种离线词典 + 全球多源翻译",
+        f2Body: "内置 77 万词 ECDICT、Webster 及中日韩德法西意离线词库一键下载；自动词形还原与 PDF 断行/扫描空格修复，支持国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。",
+        f6Title: "隐私模式与高效输入翻译",
+        f6Body: "输入翻译支持 Enter 直接翻译 / Ctrl+Enter 换行一键切换；同页内置「无痕模式」与「隐私模式」——隐私模式下本地未命中将先询问确认，点击后才联网发送文本。",
+        f4Title: "弹窗深度个性化与实时预览",
+        f4Body: "全新个性化设置页支持自定义弹窗各区块颜色、字体、字号、排版、尺寸、透明度与展示内容，右侧实时预览窗口所见即所得，搭配原生 Acrylic 毛玻璃与 VSync 展开动效。",
+        f3Title: "5 路真人发音容灾与生词本",
+        f3Body: "内置有道美音/英音、百度语音、Google TTS 与系统离线语音 5 路自动容灾，弹窗内一键热切换；支持生词本导出 CSV / Anki 与全量极速历史检索。",
+        hTriggers: "多种触发方式",
         t1Title: "选中后轻按快捷键",
         t1Body: "划选任意单词或整段文本后轻按 Alt（可切换 Shift 或 Ctrl+D），即时显示「解析中…」并展开卡片。",
         t2Key: "停顿 350ms",
-        t2Title: "划词末尾停顿长按",
-        t2Body: "拖选结束手不松开停顿 350ms（选区稳定校验防误弹），窗口直接从光标处丝滑展开。",
-        t3Key: "中键 / 悬停",
-        t3Title: "鼠标中键或悬停长按",
-        t3Body: "可选开启鼠标中键点击触发，或在已有选区/单词上原地长按；点击卡片外任意位置即刻关闭。",
-        hDict: "词典下载与导入",
-        step1: "在控制台「词典下载中心」一键下载内置 77 万词 ECDICT / Webster 词库。",
-        step2: "也可点击「导入本地词典」，自动解析并构建毫秒级 SQLite 索引。",
-        step3: "自由开关词典与多地区在线引擎，单词离线直出、长句自动连贯翻译。",
+        t2Title: "划词停顿 / 中键触发",
+        t2Body: "拖选末尾停顿 350ms 自动展开，也可开启鼠标中键点击触发；点击卡片外任意位置即刻关闭。",
+        t3Key: "Alt+S / 左右键同按",
+        t3Title: "截图离线 OCR 框选",
+        t3Body: "快捷键（Alt+S / Ctrl+Shift+S / F2）或左右鼠标键同时按下，全屏变暗框选图片/PDF/视频字幕，本地识别直出翻译。",
+        hDict: "下载中心：可选功能与词典",
+        step1: "下载中心分为「可选功能」与「离线词典」两大分区并支持目录直达，按需一键安装截图 OCR 拓展包。",
+        step2: "内置 77 万词 ECDICT、Webster 与中日韩德法西意词库一键下载，也可导入本地词典自动构建毫秒级 SQLite 索引。",
+        step3: "自由开关离线词典、隐私联网确认与多地区在线引擎，单词离线直出、长句自动连贯翻译。",
         dtColFmt: "格式",
         dtColExt: "扩展名",
         dtColNote: "说明",
@@ -1715,56 +1741,60 @@
         dtR3: "键值格式词典（内置 Webster 10 万+ 英英词典一键下载）",
         hShots: "界面预览",
         cap1: "划词毛玻璃弹窗与例句加粗",
-        cap2: "词典下载中心与本地导入",
-        cap3: "触发、多源翻译与读音设置",
+        cap2: "下载中心：可选功能与多语种词典",
+        cap3: "触发、隐私、个性化实时预览设置",
         dlHeading: "下载 WinkUp",
-        dlVer: "v1.0.0",
-        dlSize: "WinkUp_Setup.exe · 1.39 MB",
+        dlVer: "v1.1.0",
+        dlSize: "WinkUp_Setup.exe · 1.43 MB",
         dlLic: "MIT License",
-        footerText: "WinkUp v1.0.0 · Windows 全局划词翻译工具（轻量化，低内存占用）",
+        footerText: "WinkUp v1.1.0 · Windows 全局划词翻译与离线 OCR 工具（轻量化，常驻约 30 MB）",
         footerLang: "Switch to English",
         btnClose: "关闭",
-        toastDownload: "正在开始下载 WinkUp_Setup.exe (v1.0.0)…",
+        toastDownload: "正在开始下载 WinkUp_Setup.exe (v1.1.0)…",
         toastGithub: "正在打开 GitHub 仓库…"
       },
       en: {
-        title: "WinkUp — Lightweight Windows Global Lookup & Translator",
+        title: "WinkUp — Lightweight Windows Global Lookup, Translator & Offline OCR",
         navTop: "Top",
         navFeatures: "Features",
         navTriggers: "Triggers",
-        navDict: "Dictionaries",
+        navDict: "Downloads",
         navShots: "Preview",
         navDownload: "Download",
-        heroDesc: "Lightweight, low-memory global text translator for Windows (~<strong>28 MB</strong> RAM). One-click 770k-word offline dictionaries, multi-region online & LLM translation, 5-source audio TTS failover, and native Acrylic glass UI.",
+        heroDesc: "Lightweight Windows global translator & offline screenshot OCR (~<strong>30 MB</strong> RAM). One-click 8-language offline dictionaries (770k+ entries), Privacy Mode online confirmation, live popup personalization, and 5-source TTS failover.",
         btnDownload: "Download Windows Installer",
         btnGithub: "GitHub Repository",
-        m1: "Single Installer / ~28 MB RAM",
+        m1: "Single Installer / ~30 MB RAM",
         m2Val: "770k+",
-        m2Label: "Offline Entries / Multi-Region APIs",
+        m2Label: "8-Lang Offline Dicts / Local OCR",
         m3Val: "5 Sources",
         m3Label: "Hot-Switch Pronunciation TTS",
         hFeatures: "Features",
         f1Title: "Lightweight & Low Memory",
-        f1Body: "Built in native C++20 as a 1.39 MB single installer. Tray resident ~28 MB; console destroys cleanly on close for zero idle UI memory.",
-        f2Title: "Offline Dictionaries + Global Engines",
-        f2Body: "Download 770k-word ECDICT or Webster offline libraries in one click; smart PDF line-wrap merging with CN direct, Google, DeepSeek, Qwen, Zhipu, OpenAI & DeepL.",
-        f3Title: "Multi-Source Audio & Vocabulary Book",
-        f3Body: "5-source automatic TTS failover (Youdao US/UK, Baidu, Google, Offline System) with inline hot-switching, CSV/Anki export, and one-click ignore-history.",
-        f4Title: "Native Windows Precision & Glass UI",
-        f4Body: "Tuned for Windows 10/11 High-DPI, PDF viewers & browsers, with native Acrylic blur, VSync cursor-origin bloom animation, and first-run region wizard.",
-        hTriggers: "Three Trigger Modes",
+        f1Body: "Built in native C++20 as a 1.43 MB single installer. Tray resident ~30 MB; console frees UI RAM on close, and history lazy-loads 20 items at a time for zero lag.",
+        f5Title: "Local Offline Screenshot OCR",
+        f5Body: "Trigger via hotkey or simultaneous Left+Right mouse buttons to dim the screen, drag a box, recognize text locally offline, and feed straight into translation. Optional add-on in Download Center.",
+        f2Title: "8-Language Offline Dicts + Global Engines",
+        f2Body: "One-click download 770k ECDICT, Webster, plus ZH/JA/KO/DE/FR/ES/IT offline dictionaries; smart lemmatization & scanned PDF space repair with CN direct, Google, DeepSeek, Qwen, Zhipu, OpenAI & DeepL.",
+        f6Title: "Privacy Mode & Fast Input Translation",
+        f6Body: "Toggle Enter-to-translate vs Ctrl+Enter newline right in the input panel; includes both Incognito Mode and Privacy Mode (prompts before sending unmatched local queries online).",
+        f4Title: "Deep Popup Personalization & Live Preview",
+        f4Body: "Customize every popup element's colors, font family, size, layout, dimensions, opacity, and visible modules with a real-time preview panel, plus native Acrylic blur and VSync bloom.",
+        f3Title: "5-Source Audio Failover & Vocab Book",
+        f3Body: "5-source automatic TTS failover (Youdao US/UK, Baidu, Google, Offline System) with inline hot-switching, CSV/Anki export, and full-text history search.",
+        hTriggers: "Flexible Trigger Modes",
         t1Title: "Select + Quick Hotkey",
         t1Body: "Select any word or paragraph and tap Alt (or Shift / Ctrl+D) to show instant parsing feedback and expand the card.",
         t2Key: "Hold 350ms",
-        t2Title: "Drag & Hold Dwell",
-        t2Body: "Pause for 350ms at the end of a drag selection (with stability check) to bloom the frosted glass card right from the cursor.",
-        t3Key: "Middle / Hover",
-        t3Title: "Middle Click or Hold Selection",
-        t3Body: "Optionally trigger via middle-click or by holding on existing text; click anywhere outside the popup to dismiss immediately.",
-        hDict: "Dictionary Download & Import",
-        step1: "One-click download built-in 770k-word ECDICT / Webster libraries in Console.",
-        step2: "Or import local .csv / .json / .sqlite files with automatic SQLite indexing.",
-        step3: "Toggle offline dictionaries, regional online engines, and 5 TTS voices anytime.",
+        t2Title: "Drag Dwell / Middle Click",
+        t2Body: "Pause 350ms at the end of a drag selection or use middle-click to bloom the card right from the cursor; click outside to dismiss.",
+        t3Key: "Alt+S / L+R Click",
+        t3Title: "Screenshot Offline OCR Snip",
+        t3Body: "Press Alt+S (or Ctrl+Shift+S / F2) or click Left+Right mouse buttons together to dim the screen and OCR images, PDFs, or video subtitles offline.",
+        hDict: "Download Center: Add-ons & Dictionaries",
+        step1: "Categorized into Optional Features (Offline OCR add-on) and Offline Dictionaries with quick section jump.",
+        step2: "One-click download 770k ECDICT, Webster, and ZH/JA/KO/DE/FR/ES/IT libraries, or import local .csv/.json/.sqlite files.",
+        step3: "Toggle offline dictionaries, Privacy Mode online prompts, and multi-region translation engines anytime.",
         dtColFmt: "Format",
         dtColExt: "Extensions",
         dtColNote: "Details",
@@ -1773,16 +1803,16 @@
         dtR3: "Key-value JSON dictionaries (built-in 100k+ Webster English-English)",
         hShots: "Interface Preview",
         cap1: "Frosted Lookup Card & Bolded Examples",
-        cap2: "Dictionary Download Center & Import",
-        cap3: "Triggers, Multi-Region Engines & TTS",
+        cap2: "Download Center: Add-ons & Multi-Language Dicts",
+        cap3: "Triggers, Privacy & Live Personalization",
         dlHeading: "Download WinkUp",
-        dlVer: "v1.0.0",
-        dlSize: "WinkUp_Setup.exe · 1.39 MB",
+        dlVer: "v1.1.0",
+        dlSize: "WinkUp_Setup.exe · 1.43 MB",
         dlLic: "MIT License",
-        footerText: "WinkUp v1.0.0 · Lightweight Windows Global Lookup & Translator",
+        footerText: "WinkUp v1.1.0 · Lightweight Windows Global Lookup, Translator & Offline OCR (~30 MB RAM)",
         footerLang: "切换为中文",
         btnClose: "Close",
-        toastDownload: "Starting download: WinkUp_Setup.exe (v1.0.0)...",
+        toastDownload: "Starting download: WinkUp_Setup.exe (v1.1.0)...",
         toastGithub: "Opening GitHub repository..."
       }
     };

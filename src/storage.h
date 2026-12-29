@@ -47,11 +47,12 @@ public:
     std::string export_vocab_csv();
     std::string export_vocab_anki_tsv();
 
-    // History
+    // History (paginated + full search)
     int64_t add_history(const HistoryItem& item);
     bool remove_history(int64_t id);
     bool clear_history();
-    std::vector<HistoryItem> list_history(const std::string& filter = "", int limit = 500);
+    std::vector<HistoryItem> list_history(const std::string& filter = "", int limit = 20, int offset = 0);
+    int count_history(const std::string& filter = "");
 
 private:
     bool exec_sql(const char* sql);

@@ -44,15 +44,38 @@ inline std::string trim(const std::string& s) {
 // - Keeps genuine blank-line paragraph breaks ("\n\n")
 // - Unwraps single soft line breaks into a space (or empty string between CJK chars)
 inline std::string normalize_pdf_text(const std::string& raw) {
+    // 0. Strip PDF OCR invisible artifacts (ZWSP U+200B, ZWNJ U+200C, ZWJ U+200D, BOM U+FEFF, soft hyphen U+00AD)
+    //    and normalize NBSP (U+00A0) / Ideographic space (U+3000) to ASCII space.
+    std::string cleaned;
+    cleaned.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ) {
+        unsigned char c = static_cast<unsigned char>(raw[i]);
+        // UTF-8 2-byte sequences: C2 A0 (NBSP), C2 AD (soft hyphen)
+        if (c == 0xC2 && i + 1 < raw.size()) {
+            unsigned char c2 = static_cast<unsigned char>(raw[i + 1]);
+            if (c2 == 0xA0) { cleaned.push_back(' '); i += 2; continue; }
+            if (c2 == 0xAD) { i += 2; continue; }
+        }
+        // UTF-8 3-byte sequences: E2 80 8B..8D (zero-width), EF BB BF (BOM), E3 80 80 (fullwidth space)
+        if (i + 2 < raw.size()) {
+            unsigned char c2 = static_cast<unsigned char>(raw[i + 1]);
+            unsigned char c3 = static_cast<unsigned char>(raw[i + 2]);
+            if (c == 0xE2 && c2 == 0x80 && (c3 == 0x8B || c3 == 0x8C || c3 == 0x8D)) { i += 3; continue; }
+            if (c == 0xEF && c2 == 0xBB && c3 == 0xBF) { i += 3; continue; }
+            if (c == 0xE3 && c2 == 0x80 && c3 == 0x80) { cleaned.push_back(' '); i += 3; continue; }
+        }
+        cleaned.push_back(raw[i++]);
+    }
+
     // 1. Normalize CRLF / CR -> LF
     std::string s;
-    s.reserve(raw.size());
-    for (size_t i = 0; i < raw.size(); ++i) {
-        if (raw[i] == '\r') {
-            if (i + 1 < raw.size() && raw[i + 1] == '\n') ++i;
+    s.reserve(cleaned.size());
+    for (size_t i = 0; i < cleaned.size(); ++i) {
+        if (cleaned[i] == '\r') {
+            if (i + 1 < cleaned.size() && cleaned[i + 1] == '\n') ++i;
             s.push_back('\n');
         } else {
-            s.push_back(raw[i]);
+            s.push_back(cleaned[i]);
         }
     }
 
@@ -114,11 +137,54 @@ inline std::string to_lower(std::string s) {
 inline bool is_single_word(const std::string& raw) {
     std::string s = trim(raw);
     if (s.empty() || s.size() > 45) return false;
+    bool has_non_ascii = false;
+    size_t non_ascii_lead = 0;
     for (unsigned char c : s) {
         if (std::isspace(c)) return false;
-        if (!(std::isalpha(c) || c == '-' || c == '\'')) return false;
+        if (c < 0x80) {
+            if (!(std::isalpha(c) || c == '-' || c == '\'')) return false;
+        } else {
+            has_non_ascii = true;
+            if ((c & 0xC0) != 0x80) ++non_ascii_lead; // count UTF-8 codepoints
+        }
+    }
+    if (has_non_ascii) {
+        // Reject common CJK sentence punctuation so sentences stay in sentence mode
+        static const char* const kCjkPunct[] = {"，", "。", "！", "？", "；", "：", "、", "（", "）", "《", "》", "“", "”"};
+        for (const char* p : kCjkPunct) {
+            if (s.find(p) != std::string::npos) return false;
+        }
+        // Short CJK/Japanese/Korean/European word (<= 8 non-ASCII chars)
+        return non_ascii_lead <= 8;
     }
     return true;
+}
+
+// Filters out meaningless punctuation-only / whitespace / pure-symbol queries from history
+inline bool is_meaningful_query(const std::string& raw) {
+    std::wstring w = to_wide(trim(raw));
+    if (w.empty()) return false;
+    int letters_or_cjk = 0;
+    int cjk_count = 0;
+    for (wchar_t ch : w) {
+        // CJK Unified Ideographs, Hiragana, Katakana, Hangul
+        if ((ch >= 0x4E00 && ch <= 0x9FFF) ||
+            (ch >= 0x3400 && ch <= 0x4DBF) ||
+            (ch >= 0x3040 && ch <= 0x30FF) ||
+            (ch >= 0xAC00 && ch <= 0xD7AF)) {
+            ++letters_or_cjk;
+            ++cjk_count;
+            continue;
+        }
+        // Basic Latin / Extended Latin / Cyrillic / Greek letters
+        if ((ch >= L'A' && ch <= L'Z') || (ch >= L'a' && ch <= L'z') ||
+            (ch >= 0x00C0 && ch <= 0x024F) || (ch >= 0x0370 && ch <= 0x04FF)) {
+            ++letters_or_cjk;
+        }
+    }
+    if (cjk_count >= 1) return true;
+    // Require at least 2 real letters for Latin/non-CJK queries so stray "a", ".", "---", "123" are skipped
+    return letters_or_cjk >= 2;
 }
 
 inline std::string url_encode(const std::string& value) {
@@ -155,30 +221,6 @@ inline std::filesystem::path data_dir() {
         std::filesystem::path local_dir(appdata);
         free(appdata);
         base = local_dir / L"WinkUp";
-        std::filesystem::path legacy = local_dir / L"ForceLook";
-        std::error_code ec;
-        // One-time migration from the legacy ForceLook data directory
-        if (!std::filesystem::exists(base, ec) && std::filesystem::exists(legacy, ec)) {
-            std::filesystem::rename(legacy, base, ec);
-            if (ec) {
-                // Rename failed (e.g. legacy files are locked): copy the essential data
-                ec.clear();
-                std::filesystem::create_directories(base, ec);
-                for (const wchar_t* name : {L"userdata.sqlite", L"userdata.sqlite-wal", L"userdata.sqlite-shm"}) {
-                    std::filesystem::path src = legacy / name;
-                    if (std::filesystem::exists(src, ec)) {
-                        std::filesystem::copy_file(src, base / name, std::filesystem::copy_options::overwrite_existing, ec);
-                    }
-                }
-                std::filesystem::path old_dicts = legacy / L"dicts";
-                if (std::filesystem::exists(old_dicts, ec)) {
-                    std::filesystem::create_directories(base / L"dicts", ec);
-                    std::filesystem::copy(old_dicts, base / L"dicts",
-                                          std::filesystem::copy_options::recursive |
-                                          std::filesystem::copy_options::overwrite_existing, ec);
-                }
-            }
-        }
     } else {
         base = exe_dir() / L"data";
     }

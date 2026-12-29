@@ -68,10 +68,34 @@ bool Storage::init(const std::string& db_path) {
         CREATE INDEX IF NOT EXISTS idx_vocab_created ON vocabulary(created_at DESC);
     )SQL";
 
-    return exec_sql(schema) && exec_sql(
-        // Migrate dictionary paths from the legacy ForceLook data directory (if renamed to WinkUp)
-        "UPDATE installed_dicts SET file_path = REPLACE(file_path, '\\ForceLook\\', '\\WinkUp\\') "
-        "WHERE file_path LIKE '%\\ForceLook\\%';");
+    bool ok = exec_sql(schema);
+    if (ok) {
+        // Clean up any legacy meaningless punctuation/symbol-only history rows
+        std::vector<int64_t> bad_ids;
+        sqlite3_stmt* s = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT id, query FROM history;", -1, &s, nullptr) == SQLITE_OK) {
+            while (sqlite3_step(s) == SQLITE_ROW) {
+                int64_t id = sqlite3_column_int64(s, 0);
+                const char* q = reinterpret_cast<const char*>(sqlite3_column_text(s, 1));
+                if (!q || !utf::is_meaningful_query(q)) bad_ids.push_back(id);
+            }
+            sqlite3_finalize(s);
+        }
+        if (!bad_ids.empty()) {
+            exec_sql("BEGIN TRANSACTION;");
+            sqlite3_stmt* del = nullptr;
+            if (sqlite3_prepare_v2(db_, "DELETE FROM history WHERE id=?;", -1, &del, nullptr) == SQLITE_OK) {
+                for (int64_t id : bad_ids) {
+                    sqlite3_reset(del);
+                    sqlite3_bind_int64(del, 1, id);
+                    sqlite3_step(del);
+                }
+                sqlite3_finalize(del);
+            }
+            exec_sql("COMMIT;");
+        }
+    }
+    return ok;
 }
 
 AppConfig Storage::load_config() {
@@ -101,6 +125,12 @@ AppConfig Storage::load_config() {
                     cfg.onboarding_done = j.value("onboarding_done", cfg.onboarding_done);
                     cfg.region = j.value("region", cfg.region);
                     cfg.tts_source = j.value("tts_source", cfg.tts_source);
+                    cfg.privacy_mode = j.value("privacy_mode", cfg.privacy_mode);
+                    cfg.enter_to_translate = j.value("enter_to_translate", cfg.enter_to_translate);
+                    cfg.ocr_hotkey_enabled = j.value("ocr_hotkey_enabled", cfg.ocr_hotkey_enabled);
+                    cfg.ocr_hotkey = j.value("ocr_hotkey", cfg.ocr_hotkey);
+                    cfg.ocr_chord_enabled = j.value("ocr_chord_enabled", cfg.ocr_chord_enabled);
+                    cfg.popup_style_json = j.value("popup_style_json", cfg.popup_style_json);
                     if (cfg.font_size < 11) cfg.font_size = 11;
                     if (cfg.font_size > 20) cfg.font_size = 20;
                     cfg.online_fallback = j.value("online_fallback", cfg.online_fallback);
@@ -140,6 +170,12 @@ bool Storage::save_config(const AppConfig& cfg) {
         {"onboarding_done", cfg.onboarding_done},
         {"region", cfg.region},
         {"tts_source", cfg.tts_source},
+        {"privacy_mode", cfg.privacy_mode},
+        {"enter_to_translate", cfg.enter_to_translate},
+        {"ocr_hotkey_enabled", cfg.ocr_hotkey_enabled},
+        {"ocr_hotkey", cfg.ocr_hotkey},
+        {"ocr_chord_enabled", cfg.ocr_chord_enabled},
+        {"popup_style_json", cfg.popup_style_json},
         {"online_fallback", cfg.online_fallback},
         {"online_engine", cfg.online_engine},
         {"target_lang", cfg.target_lang},
@@ -387,6 +423,7 @@ std::string Storage::export_vocab_anki_tsv() {
 }
 
 int64_t Storage::add_history(const HistoryItem& item) {
+    if (!utf::is_meaningful_query(item.query)) return 0;
     std::lock_guard<std::mutex> lk(mu_);
     if (!db_) return 0;
     const char* sql = "INSERT INTO history(query, summary, source_dict, is_word, created_at) VALUES(?, ?, ?, ?, ?);";
@@ -422,24 +459,26 @@ bool Storage::clear_history() {
     return exec_sql("DELETE FROM history;");
 }
 
-std::vector<HistoryItem> Storage::list_history(const std::string& filter, int limit) {
+std::vector<HistoryItem> Storage::list_history(const std::string& filter, int limit, int offset) {
     std::lock_guard<std::mutex> lk(mu_);
     std::vector<HistoryItem> out;
     if (!db_) return out;
 
     sqlite3_stmt* stmt = nullptr;
     std::string sql = filter.empty()
-        ? "SELECT id, query, summary, source_dict, is_word, created_at FROM history ORDER BY created_at DESC, id DESC LIMIT ?;"
-        : "SELECT id, query, summary, source_dict, is_word, created_at FROM history WHERE query LIKE ? OR summary LIKE ? ORDER BY created_at DESC, id DESC LIMIT ?;";
+        ? "SELECT id, query, summary, source_dict, is_word, created_at FROM history ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?;"
+        : "SELECT id, query, summary, source_dict, is_word, created_at FROM history WHERE query LIKE ? OR summary LIKE ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?;";
 
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
         if (filter.empty()) {
             sqlite3_bind_int(stmt, 1, limit);
+            sqlite3_bind_int(stmt, 2, offset);
         } else {
             std::string pat = "%" + filter + "%";
             sqlite3_bind_text(stmt, 1, pat.c_str(), -1, SQLITE_TRANSIENT);
             sqlite3_bind_text(stmt, 2, pat.c_str(), -1, SQLITE_TRANSIENT);
             sqlite3_bind_int(stmt, 3, limit);
+            sqlite3_bind_int(stmt, 4, offset);
         }
         while (sqlite3_step(stmt) == SQLITE_ROW) {
             HistoryItem h;
@@ -458,4 +497,24 @@ std::vector<HistoryItem> Storage::list_history(const std::string& filter, int li
         sqlite3_finalize(stmt);
     }
     return out;
+}
+
+int Storage::count_history(const std::string& filter) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!db_) return 0;
+    sqlite3_stmt* stmt = nullptr;
+    std::string sql = filter.empty()
+        ? "SELECT COUNT(*) FROM history;"
+        : "SELECT COUNT(*) FROM history WHERE query LIKE ? OR summary LIKE ?;";
+    int total = 0;
+    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+        if (!filter.empty()) {
+            std::string pat = "%" + filter + "%";
+            sqlite3_bind_text(stmt, 1, pat.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 2, pat.c_str(), -1, SQLITE_TRANSIENT);
+        }
+        if (sqlite3_step(stmt) == SQLITE_ROW) total = sqlite3_column_int(stmt, 0);
+        sqlite3_finalize(stmt);
+    }
+    return total;
 }

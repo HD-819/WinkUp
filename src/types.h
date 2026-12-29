@@ -23,6 +23,18 @@ struct AppConfig {
     std::string region = "cn";       // "cn", "us", "eu", "other"
     std::string tts_source = "auto"; // "auto", "youdao_us", "youdao_uk", "baidu", "google", "system"
 
+    // Privacy & Input behavior
+    bool privacy_mode = false;       // Incognito + ask user before sending unmatched query online
+    bool enter_to_translate = true;  // true: Enter=translate & Ctrl+Enter=newline; false: reverse
+
+    // Screenshot OCR triggers
+    bool ocr_hotkey_enabled = true;
+    std::string ocr_hotkey = "alt_s"; // "alt_s", "ctrl_shift_s", "f2"
+    bool ocr_chord_enabled = true;    // Left + Right mouse button simultaneously
+
+    // Personalization JSON (colors, fonts, layout, size, opacity, visible sections)
+    std::string popup_style_json;
+
     // Online translation fallback & custom API
     bool online_fallback = true;
     std::string online_engine = "google"; // "google", "openai", "deepl"

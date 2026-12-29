@@ -53,6 +53,9 @@ private:
     // Converters -> WinkUp SQLite format
     bool build_from_ecdict_csv(const std::string& csv_path, const std::string& out_db, int& count_out);
     bool build_from_webster_json(const std::string& json_path, const std::string& out_db, int& count_out);
+    bool build_from_cedict_gz(const std::string& gz_path, const std::string& out_db, int& count_out);
+    bool build_from_kengdic_tsv(const std::string& tsv_path, const std::string& out_db, int& count_out);
+    bool build_from_freedict_tei_xz(const std::string& xz_path, const std::string& out_db, int& count_out);
     bool build_builtin_cs_dict(const std::string& out_db, int& count_out);
 
     // WinHTTP helpers
