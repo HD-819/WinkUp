@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>WinkUp — Windows 全局划词翻译工具</title>
+  <title>WinkUp — Windows &amp; macOS 全局划词翻译与截图 OCR 工具</title>
   <link rel="icon" href="assets/winkup-icon.png">
   <style>
     :root {
@@ -1309,9 +1309,9 @@
     <section class="hero reveal visible" id="top">
       <div>
         <h1 class="hero-title">WinkUp</h1>
-        <p class="hero-subtitle">Look up for Windows</p>
+        <p class="hero-subtitle">Look up for Windows &amp; macOS</p>
         <p class="hero-desc" data-i18n="heroDesc">
-          Windows 全局划词翻译与截图 OCR 工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>30 MB</strong>）。支持本地离线截图识别、8 语种 77 万+ 离线词典与中译英双向翻译、隐私联网二次确认、弹窗个性化实时预览及 9 组自然语音路由。
+          跨平台全局划词翻译与多引擎截图 OCR 工具，<strong>轻量化，低内存占用</strong>。支持<strong>极客模式</strong>（保留完整释义并降低 GPU/内存占用）、<strong>Ctrl+左键点词即译</strong>、剪映等非文本软件零干扰与全格式剪贴板无损恢复、RapidOCR / WinRT / Apple Vision 离线识别、8 语种离线词典、专注模式及在线自动更新。
         </p>
 
         <div class="hero-cta">
@@ -1321,19 +1321,25 @@
             </svg>
             <span data-i18n="btnDownload">下载 Windows 安装包</span>
           </button>
-          <button class="btn btn-secondary" type="button" data-action="github">
+          <button class="btn btn-secondary" type="button" data-action="download-mac">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path d="M11.18 8.33c-.02-1.76 1.44-2.61 1.5-2.65-.82-1.2-2.1-1.36-2.55-1.38-1.08-.11-2.11.64-2.66.64-.55 0-1.4-.62-2.31-.6-1.19.02-2.29.69-2.9 1.76-1.24 2.15-.32 5.33.89 7.07.59.85 1.29 1.81 2.21 1.78.89-.04 1.23-.57 2.3-.57 1.07 0 1.38.57 2.31.55.96-.02 1.56-.87 2.15-1.72.68-.99.96-1.95.98-2-.02-.01-1.9-.73-1.92-2.88zM9.42 3.16c.49-.59.82-1.41.73-2.24-.71.03-1.57.47-2.08 1.06-.45.52-.85 1.36-.74 2.17.79.06 1.6-.4 2.09-.99z"/>
+            </svg>
+            <span data-i18n="btnDownloadMac">下载 macOS (DMG)</span>
+          </button>
+          <button class="btn btn-secondary" type="button" data-action="github" style="min-width:140px;padding:0 18px;">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.5 7.5 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
             </svg>
-            <span data-i18n="btnGithub">GitHub 仓库</span>
+            <span data-i18n="btnGithub">GitHub</span>
           </button>
         </div>
 
         <div class="hero-specs">
           <div class="spec-chip"><strong>v1.4.2</strong></div>
-          <div class="spec-chip">Windows 10 / 11 x64</div>
-          <div class="spec-chip">1.44 MB Setup</div>
-          <div class="spec-chip">~30 MB RAM</div>
+          <div class="spec-chip">Windows 10/11</div>
+          <div class="spec-chip">macOS 12+ Universal</div>
+          <div class="spec-chip">~1.5 MB</div>
           <div class="spec-chip">MIT</div>
         </div>
       </div>
@@ -1378,16 +1384,16 @@
     <!-- Key metrics strip -->
     <div class="metrics-strip reveal">
       <div class="tilt-card metric-card">
-        <span class="metric-num">1.44 MB</span>
-        <span class="metric-name" data-i18n="m1">单文件安装包 / 约 30 MB 常驻</span>
+        <span class="metric-num">Win + Mac</span>
+        <span class="metric-name" data-i18n="m1">原生双端安装包 / 极客模式低占用</span>
       </div>
       <div class="tilt-card metric-card">
-        <span class="metric-num" data-i18n="m2Val">77 万+</span>
-        <span class="metric-name" data-i18n="m2Label">8 语种离线词库 / 本地离线 OCR</span>
+        <span class="metric-num" data-i18n="m2Val">4 大引擎</span>
+        <span class="metric-name" data-i18n="m2Label">RapidOCR / WinRT / Apple Vision / AI</span>
       </div>
       <div class="tilt-card metric-card">
-        <span class="metric-num" data-i18n="m3Val">9 组</span>
-        <span class="metric-name" data-i18n="m3Label">多源自然语音 / 按语种路由</span>
+        <span class="metric-num" data-i18n="m3Val">77 万+</span>
+        <span class="metric-name" data-i18n="m3Label">8 语种离线词库 / 9 组自然语音</span>
       </div>
     </div>
 
@@ -1404,8 +1410,8 @@
               <path d="M9 12h6M12 9v6"/>
             </svg>
           </div>
-          <h3 class="feature-title" data-i18n="f1Title">轻量化，低内存占用</h3>
-          <p class="feature-body" data-i18n="f1Body">原生 C++20 打造，单文件安装包仅 1.44 MB；托盘常驻约 30 MB，控制台关闭即释放界面内存，历史记录默认前 20 条懒加载滚动无卡顿。</p>
+          <h3 class="feature-title" data-i18n="f1Title">极客模式与低占用原生架构</h3>
+          <p class="feature-body" data-i18n="f1Body">Windows 原生 C++20 / macOS 原生 Swift 打造，SQLite 内存映射与 HTTP/2 长连接预热；全新「极客模式」完整保留全部释义与例句，去除冗余控件并关闭毛玻璃与动画，显著降低 GPU 与内存占用。</p>
         </article>
         <article class="tilt-card feature-card">
           <div class="feature-icon">
@@ -1414,8 +1420,8 @@
               <rect x="8" y="8" width="8" height="8" rx="1"/>
             </svg>
           </div>
-          <h3 class="feature-title" data-i18n="f5Title">本地离线截图 OCR 识别</h3>
-          <p class="feature-body" data-i18n="f5Body">快捷键或左右鼠标键同时按下触发全屏暗幕框选，内置双三次放大、白边填充、暗黑自动反色与中英混排优先识别，可选拓展包按需安装，零云端上传。</p>
+          <h3 class="feature-title" data-i18n="f5Title">多引擎离线与云端截图 OCR</h3>
+          <p class="feature-body" data-i18n="f5Body">快捷键或左右键和弦框选识别：Windows 支持 RapidOCR PP-OCRv4（免费本地神经模型）、Windows WinRT（离线）、OCR.space 与 AI Vision；macOS 原生直调 Apple Vision 离线引擎。</p>
         </article>
         <article class="tilt-card feature-card">
           <div class="feature-icon">
@@ -1425,7 +1431,7 @@
             </svg>
           </div>
           <h3 class="feature-title" data-i18n="f2Title">多语种离线词典 + 全球多源翻译</h3>
-          <p class="feature-body" data-i18n="f2Body">内置 77 万词 ECDICT、Webster 及中日韩德法西意离线词库一键下载；自动词形还原与 PDF 断行/扫描空格修复，支持国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。</p>
+          <p class="feature-body" data-i18n="f2Body">内置 77 万词 ECDICT、CC-CEDICT 汉英、Webster 及日韩德法西意词库一键下载，离线命中支持一键在线补充；自动词形还原与扫描 PDF 修复，支持国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。</p>
         </article>
         <article class="tilt-card feature-card">
           <div class="feature-icon">
@@ -1434,8 +1440,8 @@
               <path d="M9.5 12l1.8 1.8L15 10"/>
             </svg>
           </div>
-          <h3 class="feature-title" data-i18n="f6Title">隐私模式与高效输入翻译</h3>
-          <p class="feature-body" data-i18n="f6Body">输入翻译支持 Enter 直接翻译 / Ctrl+Enter 换行一键切换；同页内置「无痕模式」与「隐私模式」——隐私模式下本地未命中将先询问确认，点击后才联网发送文本。</p>
+          <h3 class="feature-title" data-i18n="f6Title">零干扰取词、全格式剪贴板与专注模式</h3>
+          <p class="feature-body" data-i18n="f6Body">自动识别文本光标与控件，在剪映等非文本软件长按拖拽绝不误触快捷键；取词全程无损保留原剪贴板文字/图片/文件/富文本（不污染 Win+V）；内置专注模式（应用图标一键勾选）、隐私模式与中英双语界面。</p>
         </article>
         <article class="tilt-card feature-card">
           <div class="feature-icon">
@@ -1472,10 +1478,10 @@
           <div class="trigger-visual">
             <span class="select-mock">veteran</span>
             <span>+</span>
-            <span class="keycap">Alt / Shift</span>
+            <span class="keycap">Ctrl + 点击 / Alt</span>
           </div>
-          <h3 class="trigger-title" data-i18n="t1Title">选中后轻按快捷键</h3>
-          <p class="trigger-body" data-i18n="t1Body">划选任意单词或整段文本后轻按 Alt（可切换 Shift 或 Ctrl+D），即时显示「解析中…」并展开卡片。</p>
+          <h3 class="trigger-title" data-i18n="t1Title">点词即译 &amp; 快捷键</h3>
+          <p class="trigger-body" data-i18n="t1Body">按住 Ctrl 左键单击单词自动选中翻译，或划选后轻按 Alt / Shift / Ctrl+D（macOS 支持 Option+D / Cmd+Shift+L）。</p>
         </article>
 
         <article class="tilt-card trigger-card">
@@ -1661,8 +1667,8 @@
         <h2 data-i18n="dlHeading">下载 WinkUp</h2>
         <div class="dl-meta">
           <span data-i18n="dlVer">v1.4.2</span>
-          <span>Windows 10 / 11 x64</span>
-          <span data-i18n="dlSize">WinkUp_Setup.exe · 1.46 MB</span>
+          <span>Windows 10/11 x64</span>
+          <span>macOS 12+ (Apple Silicon &amp; Intel)</span>
           <span data-i18n="dlLic">MIT License</span>
         </div>
       </div>
@@ -1673,11 +1679,17 @@
           </svg>
           <span data-i18n="btnDownload">下载 Windows 安装包</span>
         </button>
-        <button class="btn btn-secondary" type="button" data-action="github">
+        <button class="btn btn-secondary" type="button" data-action="download-mac">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M11.18 8.33c-.02-1.76 1.44-2.61 1.5-2.65-.82-1.2-2.1-1.36-2.55-1.38-1.08-.11-2.11.64-2.66.64-.55 0-1.4-.62-2.31-.6-1.19.02-2.29.69-2.9 1.76-1.24 2.15-.32 5.33.89 7.07.59.85 1.29 1.81 2.21 1.78.89-.04 1.23-.57 2.3-.57 1.07 0 1.38.57 2.31.55.96-.02 1.56-.87 2.15-1.72.68-.99.96-1.95.98-2-.02-.01-1.9-.73-1.92-2.88zM9.42 3.16c.49-.59.82-1.41.73-2.24-.71.03-1.57.47-2.08 1.06-.45.52-.85 1.36-.74 2.17.79.06 1.6-.4 2.09-.99z"/>
+          </svg>
+          <span data-i18n="btnDownloadMac">下载 macOS (DMG)</span>
+        </button>
+        <button class="btn btn-secondary" type="button" data-action="github" style="min-width:140px;padding:0 18px;">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.5 7.5 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
           </svg>
-          <span data-i18n="btnGithub">GitHub 仓库</span>
+          <span data-i18n="btnGithub">GitHub</span>
         </button>
       </div>
     </section>
@@ -1685,7 +1697,7 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <span data-i18n="footerText">WinkUp v1.4.2 - Look up for Windows</span>
+      <span data-i18n="footerText">WinkUp v1.4.2 - Look up for Windows &amp; macOS</span>
       <button class="footer-lang" id="footerLangLink" type="button" data-i18n="footerLang">Switch to English</button>
     </div>
   </footer>
@@ -1706,7 +1718,7 @@
   <script>
     const i18n = {
       zh: {
-        title: "WinkUp — Windows 全局划词翻译工具",
+        title: "WinkUp — Windows & macOS 全局划词翻译与截图 OCR 工具",
         navTop: "顶部",
         navFeatures: "特性",
         navTriggers: "触发方式",
@@ -1714,40 +1726,41 @@
         navShots: "界面预览",
         navDownload: "下载",
         navHome: "回到主站",
-        heroDesc: "Windows 全局划词翻译与截图 OCR 工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>30 MB</strong>）。支持本地离线截图识别、8 语种 77 万+ 离线词典与中译英双向翻译、隐私联网二次确认、弹窗个性化实时预览及 9 组自然语音路由。",
+        heroDesc: "跨平台全局划词翻译与多引擎截图 OCR 工具，<strong>轻量化，低内存占用</strong>。支持<strong>极客模式</strong>（保留完整释义并降低 GPU/内存占用）、<strong>Ctrl+左键点词即译</strong>、剪映等非文本软件零干扰与全格式剪贴板无损恢复、RapidOCR / WinRT / Apple Vision 离线识别、8 语种离线词典、专注模式及在线自动更新。",
         btnDownload: "下载 Windows 安装包",
-        btnGithub: "GitHub 仓库",
-        m1: "单文件安装包 / 约 30 MB 常驻",
-        m2Val: "77 万+",
-        m2Label: "8 语种离线词库 / 本地离线 OCR",
-        m3Val: "9 组",
-        m3Label: "多源自然语音 / 按语种路由",
+        btnDownloadMac: "下载 macOS (DMG)",
+        btnGithub: "GitHub",
+        m1: "原生双端安装包 / 极客模式低占用",
+        m2Val: "4 大引擎",
+        m2Label: "RapidOCR / WinRT / Apple Vision / AI",
+        m3Val: "77 万+",
+        m3Label: "8 语种离线词库 / 9 组自然语音",
         hFeatures: "核心特性",
-        f1Title: "轻量化，低内存占用",
-        f1Body: "原生 C++20 打造，单文件安装包仅 1.44 MB；托盘常驻约 30 MB，控制台关闭即释放界面内存，历史记录默认前 20 条懒加载滚动无卡顿。",
-        f5Title: "本地离线截图 OCR 识别",
-        f5Body: "快捷键或左右鼠标键同时按下触发全屏暗幕框选，内置双三次放大、白边填充、暗黑自动反色与中英混排优先识别，可选拓展包按需安装，零云端上传。",
+        f1Title: "极客模式与低占用原生架构",
+        f1Body: "Windows 原生 C++20 / macOS 原生 Swift 打造，SQLite 内存映射与 HTTP/2 长连接预热；全新「极客模式」完整保留全部释义与例句，去除冗余控件并关闭毛玻璃与动画，显著降低 GPU 与内存占用。",
+        f5Title: "多引擎离线与云端截图 OCR",
+        f5Body: "快捷键或左右键和弦框选识别：Windows 支持 RapidOCR PP-OCRv4（免费本地神经模型）、Windows WinRT（离线）、OCR.space 与 AI Vision；macOS 原生直调 Apple Vision 离线引擎。",
         f2Title: "多语种离线词典 + 双向多源翻译",
         f2Body: "内置 77 万词 ECDICT、CC-CEDICT 汉英、Webster 及日韩德法西意离线词库一键下载，离线命中支持一键在线补充查询；支持中译英双向翻译、词形还原与扫描 PDF 断词修复，集成国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。",
-        f6Title: "隐私模式与高效输入翻译",
-        f6Body: "输入翻译支持 Enter 直接翻译 / Ctrl+Enter 换行一键切换；同页内置「无痕模式」与「隐私模式」——隐私模式下本地未命中绝不自动外发文本，点击确认后才联网查询。",
+        f6Title: "零干扰取词、全格式剪贴板与专注模式",
+        f6Body: "自动识别文本光标与控件，在剪映等非文本软件长按拖拽绝不误触快捷键；取词全程无损保留原剪贴板文字/图片/文件/富文本（不污染 Win+V）；内置专注模式（应用图标一键勾选）、隐私模式与中英双语界面。",
         f4Title: "弹窗深度个性化与实时预览",
         f4Body: "全新个性化设置页支持自定义弹窗颜色、透明度、中英文字体、排版密度、宽高圆角与 8 项内容模块显隐，右侧实时预览所见即所得，搭配原生 Acrylic 毛玻璃与 VSync 动效。",
-        f3Title: "9 组自然语音与文件夹生词本",
-        f3Body: "弹窗内 2 列紧凑下拉直选 9 组自然 TTS 语音（自动语种路由、关窗即停播）；生词本支持自定义文件夹分类、弹窗/行内备注编辑、防误删二次确认与 CSV / Anki 含备注导出。",
+        f3Title: "9 组自然语音、文件夹生词本与自动更新",
+        f3Body: "弹窗内 2 列紧凑下拉直选 9 组自然 TTS 语音（自动语种路由、关窗即停播）；生词本支持自定义文件夹分类、弹窗/行内备注编辑、防误删二次确认与 CSV / Anki 含备注导出；内置静默与手动一键检查更新。",
         hTriggers: "多种触发方式",
-        t1Title: "选中后轻按快捷键",
-        t1Body: "划选任意单词或整段文本后轻按 Alt（可切换 Shift 或 Ctrl+D），即时显示「解析中…」并展开卡片。",
+        t1Title: "点词即译 & 快捷键",
+        t1Body: "按住 Ctrl 左键单击单词自动选中翻译，或划选后轻按 Alt / Shift / Ctrl+D（macOS 支持 Option+D / Cmd+Shift+L）。",
         t2Key: "停顿 350ms",
         t2Title: "划词停顿 / 中键触发",
-        t2Body: "拖选末尾停顿 350ms 自动展开，也可开启鼠标中键点击触发；点击卡片外任意位置即刻关闭。",
+        t2Body: "拖选末尾停顿 350ms 自动展开（仅文本光标生效，剪映等软件零干扰），也可开启鼠标中键点击触发；点击卡片外即刻关闭。",
         t3Key: "Alt+S / 左右键同按",
         t3Title: "截图离线 OCR 框选",
-        t3Body: "快捷键（Alt+S / Ctrl+Shift+S / F2）或左右鼠标键同时按下，全屏变暗框选图片/PDF/视频字幕，本地识别直出翻译。",
+        t3Body: "快捷键（Alt+S / Ctrl+Shift+S / F2 / ⌥S）或左右鼠标键同时按下，全屏框选图片/PDF/视频字幕，离线直出翻译。",
         hDict: "下载中心：可选功能与词典",
-        step1: "下载中心分为「可选功能」与「离线词典」两大分区并支持目录直达，按需一键安装截图 OCR 拓展包。",
+        step1: "下载中心分为「可选功能」与「离线词典」两大分区并支持目录直达，按需一键安装 RapidOCR / WinRT / 云端 OCR 拓展包。",
         step2: "内置 77 万词 ECDICT、Webster 与中日韩德法西意词库一键下载，也可导入本地词典自动构建毫秒级 SQLite 索引。",
-        step3: "自由开关离线词典、隐私联网确认与多地区在线引擎，单词离线直出、长句自动连贯翻译。",
+        step3: "自由开关离线词典、隐私联网确认、极客模式与多地区在线引擎，单词离线直出、长句自动连贯翻译。",
         dtColFmt: "格式",
         dtColExt: "扩展名",
         dtColNote: "说明",
@@ -1757,19 +1770,20 @@
         hShots: "界面预览",
         cap1: "划词毛玻璃弹窗与例句加粗",
         cap2: "下载中心：可选功能与多语种词典",
-        cap3: "触发、隐私、个性化实时预览设置",
+        cap3: "触发、专注模式、隐私与实时个性化设置",
         dlHeading: "下载 WinkUp",
         dlVer: "v1.4.2",
-        dlSize: "WinkUp_Setup.exe · 1.44 MB",
+        dlSize: "WinkUp_Setup.exe · 1.48 MB",
         dlLic: "MIT License",
-        footerText: "WinkUp v1.4.2 - Look up for Windows",
+        footerText: "WinkUp v1.4.2 - Look up for Windows & macOS",
         footerLang: "Switch to English",
         btnClose: "关闭",
-        toastDownload: "正在开始下载 WinkUp_Setup.exe (v1.4.2)…",
+        toastDownload: "正在开始下载 Windows 安装包 WinkUp_Setup.exe (v1.4.2)…",
+        toastDownloadMac: "正在开始下载 macOS 通用版 WinkUp_macOS.dmg (v1.4.2)…",
         toastGithub: "正在打开 GitHub 仓库…"
       },
       en: {
-        title: "WinkUp — Look up for Windows",
+        title: "WinkUp — Look up for Windows & macOS",
         navTop: "Top",
         navFeatures: "Features",
         navTriggers: "Triggers",
@@ -1777,40 +1791,41 @@
         navShots: "Preview",
         navDownload: "Download",
         navHome: "Main Site",
-        heroDesc: "Lightweight Windows global translator & offline screenshot OCR (~<strong>30 MB</strong> RAM). Local offline OCR, 8-language offline dicts & bidirectional ZH-EN translation, Privacy Mode confirmation, live personalization, and 9 natural TTS voices.",
-        btnDownload: "Download Windows Installer",
-        btnGithub: "GitHub Repository",
-        m1: "Single Installer / ~30 MB RAM",
-        m2Val: "770k+",
-        m2Label: "8-Lang Offline Dicts / Local OCR",
-        m3Val: "9 Voices",
-        m3Label: "Auto Language-Routed TTS",
+        heroDesc: "Lightweight cross-platform global translator & multi-engine screenshot OCR for <strong>Windows &amp; macOS</strong>. Features <strong>Geek Mode</strong> (full definitions with minimal chrome &amp; lower GPU/RAM), <strong>Ctrl+Click</strong> instant word lookup, zero non-text interference, lossless full-format clipboard restore, RapidOCR / WinRT / Apple Vision OCR, Focus Mode, and auto-updates.",
+        btnDownload: "Download for Windows",
+        btnDownloadMac: "Download for macOS (DMG)",
+        btnGithub: "GitHub",
+        m1: "Native Win & Mac / Geek Mode",
+        m2Val: "4 Engines",
+        m2Label: "RapidOCR / WinRT / Apple Vision / AI",
+        m3Val: "770k+",
+        m3Label: "8-Lang Offline Dicts / 9 TTS Voices",
         hFeatures: "Features",
-        f1Title: "Lightweight & Low Memory",
-        f1Body: "Built in native C++20 as a 1.44 MB single installer. Tray resident ~30 MB; console frees UI RAM on close, and history lazy-loads 20 items at a time for zero lag.",
-        f5Title: "Local Offline Screenshot OCR",
-        f5Body: "Trigger via hotkey or Left+Right mouse chord to dim the screen and snip locally offline. Includes bicubic upscaling, white padding, dark-mode auto-inversion & zh-Hans mixed CJK/EN recognition. Zero cloud upload.",
+        f1Title: "Geek Mode & Low-Overhead Native Core",
+        f1Body: "Native C++20 on Windows and Swift on macOS with SQLite mmap & HTTP/2 warmup. Geek Mode preserves full definitions and examples while stripping chrome, blur, and animations to cut GPU and RAM usage.",
+        f5Title: "Multi-Engine Offline & Cloud OCR",
+        f5Body: "Snip anywhere via hotkey or mouse chord: RapidOCR PP-OCRv4 (offline neural), Windows WinRT (offline), OCR.space, and AI Vision on Windows; native Apple Vision offline OCR on macOS.",
         f2Title: "8-Language Offline Dicts + Bidirectional Translation",
         f2Body: "One-click download 770k ECDICT, CC-CEDICT (ZH->EN), Webster, plus JA/KO/DE/FR/ES/IT offline dictionaries with one-click online lookup on offline hits; full ZH<->EN translation, lemmatization & scanned PDF repair with CN direct, Google, DeepSeek, Qwen, Zhipu, OpenAI & DeepL.",
-        f6Title: "Privacy Mode & Fast Input Translation",
-        f6Body: "Toggle Enter-to-translate vs Ctrl+Enter newline right in the input panel; includes both Incognito Mode and Privacy Mode (never auto-sends unmatched local queries online without explicit click).",
+        f6Title: "Zero-Interference Capture, Lossless Clipboard & Focus Mode",
+        f6Body: "Detects text cursors and controls so dragging in video/design editors never triggers stray shortcuts; preserves all clipboard formats (text, images, files, HTML) without Win+V clutter; includes Focus Mode with app icons, Privacy Mode & EN/ZH UI.",
         f4Title: "Deep Popup Personalization & Live Preview",
         f4Body: "Customize colors, opacity, CJK/Latin fonts, layout density, width/height/radius, and 8 content modules with a live preview window, plus native Acrylic blur and VSync bloom.",
-        f3Title: "9 Natural TTS Voices & Folder Vocab Book",
-        f3Body: "Compact 2-column dropdown for 9 auto-routed natural TTS voices (stops on close); vocabulary book supports custom folders, popup & inline notes, delete confirmation guards, and CSV/Anki export with notes.",
+        f3Title: "9 Natural TTS Voices, Folder Vocab & Auto-Update",
+        f3Body: "Compact 2-column dropdown for 9 auto-routed natural TTS voices (stops on close); vocabulary book supports custom folders, popup & inline notes, delete confirmation guards, CSV/Anki export, and SHA-256 verified auto-updates.",
         hTriggers: "Flexible Trigger Modes",
-        t1Title: "Select + Quick Hotkey",
-        t1Body: "Select any word or paragraph and tap Alt (or Shift / Ctrl+D) to show instant parsing feedback and expand the card.",
+        t1Title: "Ctrl+Click & Quick Hotkey",
+        t1Body: "Hold Ctrl and click any word to auto-select and translate, or tap Alt / Shift / Ctrl+D after selection (Option+D / Cmd+Shift+L on macOS).",
         t2Key: "Hold 350ms",
         t2Title: "Drag Dwell / Middle Click",
-        t2Body: "Pause 350ms at the end of a drag selection or use middle-click to bloom the card right from the cursor; click outside to dismiss.",
+        t2Body: "Pause 350ms at the end of a text drag (text-cursor gated for zero editor interference) or use middle-click; click outside to dismiss.",
         t3Key: "Alt+S / L+R Click",
         t3Title: "Screenshot Offline OCR Snip",
-        t3Body: "Press Alt+S (or Ctrl+Shift+S / F2) or click Left+Right mouse buttons together to dim the screen and OCR images, PDFs, or video subtitles offline.",
+        t3Body: "Press Alt+S (Ctrl+Shift+S / F2 / ⌥S) or Left+Right mouse chord to snip images, PDFs, or subtitles and translate offline.",
         hDict: "Download Center: Add-ons & Dictionaries",
-        step1: "Categorized into Optional Features (Offline OCR add-on) and Offline Dictionaries with quick section jump.",
+        step1: "Categorized into Optional Features (RapidOCR / WinRT / Cloud OCR add-ons) and Offline Dictionaries with quick section jump.",
         step2: "One-click download 770k ECDICT, Webster, and ZH/JA/KO/DE/FR/ES/IT libraries, or import local .csv/.json/.sqlite files.",
-        step3: "Toggle offline dictionaries, Privacy Mode online prompts, and multi-region translation engines anytime.",
+        step3: "Toggle offline dictionaries, Privacy Mode prompts, Geek Mode, and multi-region translation engines anytime.",
         dtColFmt: "Format",
         dtColExt: "Extensions",
         dtColNote: "Details",
@@ -1820,15 +1835,16 @@
         hShots: "Interface Preview",
         cap1: "Frosted Lookup Card & Bolded Examples",
         cap2: "Download Center: Add-ons & Multi-Language Dicts",
-        cap3: "Triggers, Privacy & Live Personalization",
+        cap3: "Triggers, Focus Mode, Privacy & Live Personalization",
         dlHeading: "Download WinkUp",
         dlVer: "v1.4.2",
-        dlSize: "WinkUp_Setup.exe · 1.44 MB",
+        dlSize: "WinkUp_Setup.exe · 1.48 MB",
         dlLic: "MIT License",
-        footerText: "WinkUp v1.4.2 - Look up for Windows",
+        footerText: "WinkUp v1.4.2 - Look up for Windows & macOS",
         footerLang: "切换为中文",
         btnClose: "Close",
-        toastDownload: "Starting download: WinkUp_Setup.exe (v1.4.2)...",
+        toastDownload: "Starting Windows download: WinkUp_Setup.exe (v1.4.2)...",
+        toastDownloadMac: "Starting macOS Universal download: WinkUp_macOS.dmg (v1.4.2)...",
         toastGithub: "Opening GitHub repository..."
       }
     };
@@ -1867,6 +1883,7 @@
 
     const LINKS = {
       download: "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
+      downloadMac: "https://github.com/HD-819/WinkUp/releases/latest/download/WinkUp_macOS.dmg",
       github: "https://github.com/HD-819/WinkUp"
     };
 
@@ -1878,6 +1895,14 @@
           const a = document.createElement("a");
           a.href = LINKS.download;
           a.download = "WinkUp_Setup.exe";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        } else if (act === "download-mac") {
+          showToast(i18n[currentLang].toastDownloadMac);
+          const a = document.createElement("a");
+          a.href = LINKS.downloadMac;
+          a.download = "WinkUp_macOS.dmg";
           document.body.appendChild(a);
           a.click();
           a.remove();

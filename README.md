@@ -1,11 +1,12 @@
 # WinkUp
 
-**Look up for Windows**
+**Look up for Windows & macOS**
 
-轻量级 Windows 全局划词翻译、离线查词与截图 OCR 工具（原生 C++20 + WebView2 + SQLite FTS5，单文件安装包约 1.5 MB，低内存占用）。
+轻量级跨平台全局划词翻译、离线查词与多引擎截图 OCR 工具（Windows 原生 C++20 + WebView2 + SQLite FTS5；macOS 原生 Swift + AppKit + WKWebView + Apple Vision 离线 OCR，Universal 通用版支持 Apple Silicon 与 Intel）。
 
-- **官方网站 / 下载**：https://winkup.funcdle.win
-- **安装包下载（GitHub Release）**：https://github.com/HD-819/WinkUp/releases/latest
+- **官方网站 / 双端下载**：https://winkup.funcdle.win
+- **Windows 安装包（GitHub Release）**：https://github.com/HD-819/WinkUp/releases/latest/download/WinkUp_Setup.exe
+- **macOS 通用安装包（DMG）**：https://github.com/HD-819/WinkUp/releases/latest/download/WinkUp_macOS.dmg
 - **当前版本**：`v1.4.2`
 
 ## 核心功能（v1.4.2）
@@ -45,6 +46,7 @@ installer\build_installer.bat
 - `installer/` — 单文件安装器源码与打包脚本
 - `assets/` — 应用图标资源
 - `third_party/` — SQLite3、nlohmann/json 与 WebView2 静态库依赖
+- `macos/` — macOS 原生 Swift 源码（AppKit / WKWebView / Apple Vision 离线 OCR / SQLite3）
 - `website/` — 官方介绍页静态源码（部署于 `https://winkup.funcdle.win`）
 
 ## License
