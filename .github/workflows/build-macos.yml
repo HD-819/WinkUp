@@ -1,0 +1,89 @@
+name: Build macOS Universal DMG
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach DMG (e.g. v1.4.2)'
+        required: false
+        default: 'v1.4.2'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine version
+        id: ver
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v1.4.2")
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          sed -i '' "s/let kAppVersion = \".*\"/let kAppVersion = \"$VER\"/" macos/Sources/main.swift
+
+      - name: Compile Universal Binary (arm64 + x86_64)
+        run: |
+          mkdir -p build_macos
+          SDK=$(xcrun --show-sdk-path)
+          swiftc -O -sdk "$SDK" -target arm64-apple-macos12.0 \
+            -framework Cocoa -framework WebKit -framework Vision -framework Carbon -lsqlite3 \
+            macos/Sources/main.swift -o build_macos/WinkUp_arm64
+          swiftc -O -sdk "$SDK" -target x86_64-apple-macos12.0 \
+            -framework Cocoa -framework WebKit -framework Vision -framework Carbon -lsqlite3 \
+            macos/Sources/main.swift -o build_macos/WinkUp_x86_64
+          lipo -create -output build_macos/WinkUp build_macos/WinkUp_arm64 build_macos/WinkUp_x86_64
+          file build_macos/WinkUp
+
+      - name: Build AppIcon.icns and WinkUp.app bundle
+        run: |
+          APP="build_macos/WinkUp.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/ui"
+          cp build_macos/WinkUp "$APP/Contents/MacOS/WinkUp"
+          chmod +x "$APP/Contents/MacOS/WinkUp"
+          sed "s/__VERSION__/${{ steps.ver.outputs.version }}/g" macos/Info.plist > "$APP/Contents/Info.plist"
+          cp -R ui/* "$APP/Contents/Resources/ui/"
+
+          ICONSET="build_macos/AppIcon.iconset"
+          mkdir -p "$ICONSET"
+          SRC_PNG="assets/winkup-icon.png"
+          for sz in 16 32 128 256 512; do
+            sips -z $sz $sz "$SRC_PNG" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
+            sz2=$((sz * 2))
+            sips -z $sz2 $sz2 "$SRC_PNG" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+
+          codesign --force --deep --sign - "$APP"
+
+      - name: Package WinkUp_macOS.dmg
+        run: |
+          mkdir -p build_macos/dmg_root
+          cp -R build_macos/WinkUp.app build_macos/dmg_root/
+          ln -s /Applications build_macos/dmg_root/Applications
+          hdiutil create -volname "WinkUp" \
+            -srcfolder build_macos/dmg_root \
+            -ov -format UDZO \
+            build_macos/WinkUp_macOS.dmg
+          ls -lh build_macos/WinkUp_macOS.dmg
+
+      - name: Upload DMG to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          gh release upload "$TAG" build_macos/WinkUp_macOS.dmg --clobber
