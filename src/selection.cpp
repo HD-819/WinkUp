@@ -166,8 +166,8 @@ static std::string try_clipboard_fallback() {
     send_ctrl_c();
 
     std::wstring captured;
-    for (int i = 0; i < 14; ++i) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    for (int i = 0; i < 16; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(6));
         if (GetClipboardSequenceNumber() != seq_before) {
             get_clipboard_unicode(captured);
             break;
@@ -202,7 +202,8 @@ std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor) {
     return try_uia_selection(cursor_pt, allow_word_at_cursor);
 }
 
-std::string capture_word_at(POINT cursor_pt) {
+std::string capture_word_at(POINT cursor_pt, RECT* out_rect, bool* out_has_rect) {
+    if (out_has_rect) *out_has_rect = false;
     HWND fg = GetForegroundWindow();
     if (fg) {
         wchar_t cls[64] = {};
@@ -212,7 +213,7 @@ std::string capture_word_at(POINT cursor_pt) {
         }
     }
 
-    // 1. Try UI Automation word-at-point directly (zero interference with target app selection)
+    // 1. Try UI Automation word-at-point + bounding rectangle directly (zero interference)
     ComPtr<IUIAutomation> uia;
     if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&uia))) && uia) {
         ComPtr<IUIAutomationElement> pt_elem;
@@ -227,7 +228,31 @@ std::string capture_word_at(POINT cursor_pt) {
                             std::wstring ws(bstr, SysStringLen(bstr));
                             SysFreeString(bstr);
                             std::string word = utf::normalize_pdf_text(utf::to_utf8(ws));
-                            if (!word.empty() && word.size() <= 45) return word;
+                            if (!word.empty() && word.size() <= 45) {
+                                if (out_rect && out_has_rect) {
+                                    SAFEARRAY* psa = nullptr;
+                                    if (SUCCEEDED(range->GetBoundingRectangles(&psa)) && psa) {
+                                        LONG lbound = 0, ubound = -1;
+                                        SafeArrayGetLBound(psa, 1, &lbound);
+                                        SafeArrayGetUBound(psa, 1, &ubound);
+                                        if (ubound - lbound + 1 >= 4) {
+                                            double* vals = nullptr;
+                                            if (SUCCEEDED(SafeArrayAccessData(psa, reinterpret_cast<void**>(&vals))) && vals) {
+                                                // [left, top, width, height] in screen pixels
+                                                int pad = 4;
+                                                out_rect->left   = static_cast<LONG>(vals[0]) - pad;
+                                                out_rect->top    = static_cast<LONG>(vals[1]) - pad;
+                                                out_rect->right  = static_cast<LONG>(vals[0] + vals[2]) + pad;
+                                                out_rect->bottom = static_cast<LONG>(vals[1] + vals[3]) + pad;
+                                                *out_has_rect = (vals[2] > 2 && vals[3] > 2);
+                                                SafeArrayUnaccessData(psa);
+                                            }
+                                        }
+                                        SafeArrayDestroy(psa);
+                                    }
+                                }
+                                return word;
+                            }
                         }
                     }
                 }
@@ -235,15 +260,15 @@ std::string capture_word_at(POINT cursor_pt) {
         }
     }
 
-    // 2. Fallback for PDF viewers / web canvas / apps without UIA TextPattern:
-    //    release Ctrl logically, synthesize a double-click at cursor_pt to select the word, then safe Ctrl+C.
+    // 2. Fast fallback for PDF viewers / web canvas / apps without UIA TextPattern:
+    //    release Ctrl logically, double-click at cursor_pt to select the word, then safe Ctrl+C.
     if (GetAsyncKeyState(VK_CONTROL) & 0x8000) {
         INPUT up{};
         up.type = INPUT_KEYBOARD;
         up.ki.wVk = VK_CONTROL;
         up.ki.dwFlags = KEYEVENTF_KEYUP;
         SendInput(1, &up, sizeof(INPUT));
-        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
 
     INPUT clicks[4] = {};
@@ -252,9 +277,21 @@ std::string capture_word_at(POINT cursor_pt) {
     clicks[2].type = INPUT_MOUSE; clicks[2].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
     clicks[3].type = INPUT_MOUSE; clicks[3].mi.dwFlags = MOUSEEVENTF_LEFTUP;
     SendInput(4, clicks, sizeof(INPUT));
-    std::this_thread::sleep_for(std::chrono::milliseconds(55));
+    std::this_thread::sleep_for(std::chrono::milliseconds(28));
 
-    return try_clipboard_fallback();
+    std::string word = try_clipboard_fallback();
+    if (!word.empty() && out_rect && out_has_rect) {
+        // Estimate a neat pill box around cursor_pt proportional to word length
+        int char_w = 10;
+        int half_w = (std::min)(140, (std::max)(26, static_cast<int>(word.size() * char_w) / 2 + 6));
+        int half_h = 15;
+        out_rect->left   = cursor_pt.x - half_w;
+        out_rect->top    = cursor_pt.y - half_h;
+        out_rect->right  = cursor_pt.x + half_w;
+        out_rect->bottom = cursor_pt.y + half_h;
+        *out_has_rect = true;
+    }
+    return word;
 }
 
 void warm_up() {
