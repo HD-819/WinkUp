@@ -36,6 +36,7 @@ static bool g_lbutton_down = false;
 static bool g_rbutton_down = false;
 static bool g_ctrl_click_pending = false;
 static POINT g_ctrl_click_pt{0, 0};
+static std::atomic<uint64_t> g_last_event_tick{0};
 
 // Tap-key tracking for single Alt / Shift tap
 static bool g_alt_clean = false;
@@ -56,6 +57,7 @@ static bool point_in_popup(POINT pt) {
 
 static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION && lParam) {
+        g_last_event_tick.store(GetTickCount64(), std::memory_order_relaxed);
         const auto* ms = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
         // Ignore injected mouse events
         if ((ms->flags & LLMHF_INJECTED) == 0) {
@@ -150,6 +152,7 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
 
 static LRESULT CALLBACK kbd_proc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION && lParam) {
+        g_last_event_tick.store(GetTickCount64(), std::memory_order_relaxed);
         const auto* ks = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
         if ((ks->flags & LLKHF_INJECTED) == 0) {
             DWORD vk = ks->vkCode;
@@ -276,6 +279,21 @@ void uninstall() {
     }
     g_mouse_hook = nullptr;
     g_kbd_hook = nullptr;
+}
+
+void reinstall() {
+    HWND target = g_target_hwnd;
+    if (!target) return;
+    uninstall();
+    g_lbutton_down = false;
+    g_rbutton_down = false;
+    g_ctrl_click_pending = false;
+    g_last_event_tick.store(GetTickCount64(), std::memory_order_relaxed);
+    install(target);
+}
+
+uint64_t last_event_tick() {
+    return g_last_event_tick.load(std::memory_order_relaxed);
 }
 
 void update_config(const AppConfig& cfg) {

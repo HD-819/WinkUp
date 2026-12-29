@@ -166,6 +166,11 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_TIMER:
             if (is_popup_ && wp == 98) {
+                // If WebView2 is still cold-initializing (Ultra-Light mode), defer fallback timer until ready
+                if (!ready_) {
+                    SetTimer(hwnd_, 98, 120, nullptr);
+                    return 0;
+                }
                 // Safety fallback if no resize message arrived within 120ms
                 KillTimer(hwnd_, 98);
                 if (pending_noanim_show_) {

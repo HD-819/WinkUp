@@ -35,8 +35,9 @@ constexpr UINT WM_APP_LOOKUP_UPDATE   = WM_APP + 204;
 constexpr UINT WM_APP_UPDATE_RESULT   = WM_APP + 205;
 constexpr UINT WM_APP_UPDATE_PROGRESS = WM_APP + 206;
 constexpr UINT WM_APP_INSTALLED_APPS  = WM_APP + 207;
-constexpr UINT_PTR TIMER_HOLD         = 1;
-constexpr UINT_PTR TIMER_IDLE_RELEASE = 2;
+constexpr UINT_PTR TIMER_HOLD          = 1;
+constexpr UINT_PTR TIMER_IDLE_RELEASE  = 2;
+constexpr UINT_PTR TIMER_HOOK_WATCHDOG = 3;
 
 constexpr UINT ID_TRAY_CONSOLE     = 1001;
 constexpr UINT ID_TRAY_INCOGNITO   = 1002;
@@ -1096,7 +1097,30 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             KillTimer(hwnd, TIMER_HOLD);
             return 0;
 
+        case WM_POWERBROADCAST:
+            if (wp == PBT_APMRESUMEAUTOMATIC || wp == PBT_APMRESUMESUSPEND) {
+                input_hook::reinstall();
+            }
+            return TRUE;
+
         case WM_TIMER:
+            if (wp == TIMER_HOOK_WATCHDOG) {
+                // Detect if Windows silently unhooked WH_MOUSE_LL/WH_KEYBOARD_LL (e.g. after UAC, lock, or spike):
+                // compare OS last user input time against our hook's last callback timestamp.
+                LASTINPUTINFO lii{};
+                lii.cbSize = sizeof(lii);
+                if (GetLastInputInfo(&lii)) {
+                    DWORD now32 = GetTickCount();
+                    DWORD since_user_input = now32 - lii.dwTime;
+                    uint64_t hook_tick = input_hook::last_event_tick();
+                    uint64_t now64 = GetTickCount64();
+                    // User was active within the last 10s, yet our hook saw nothing for > 12s -> reinstall hook
+                    if (since_user_input < 10000 && hook_tick > 0 && (now64 - hook_tick) > 12000) {
+                        input_hook::reinstall();
+                    }
+                }
+                return 0;
+            }
             if (wp == TIMER_IDLE_RELEASE) {
                 KillTimer(hwnd, TIMER_IDLE_RELEASE);
                 if (g_app.config.ultra_light_mode && !g_app.popup_win.is_active()) {
@@ -1109,7 +1133,8 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         std::lock_guard<std::mutex> lk(g_app.pending_mu);
                         g_app.cached_apps_json.clear();
                     }
-                    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+                    // Do NOT call SetProcessWorkingSetSize(-1, -1): hard page-out of the hook thread
+                    // causes Windows to silently drop WH_MOUSE_LL/WH_KEYBOARD_LL on >300ms page-in stalls.
                 }
                 return 0;
             }
@@ -1400,9 +1425,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
                                      g_app.config.acrylic_enabled);
     }
 
-    // Install global mouse & keyboard hooks
+    // Install global mouse & keyboard hooks + lightweight 15s watchdog for silent OS unhook recovery
     input_hook::update_config(g_app.config);
     input_hook::install(g_app.msg_hwnd);
+    SetTimer(g_app.msg_hwnd, TIMER_HOOK_WATCHDOG, 15000, nullptr);
     sync_popup_hook_state();
 
     // Warm up UI Automation off the UI thread when not in Ultra-Light mode
