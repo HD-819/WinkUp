@@ -21,16 +21,19 @@
 #include "hook.h"
 #include "webview_host.h"
 #include "ocr.h"
+#include "updater.h"
 #include "resource.h"
 #include "../third_party/json/json.hpp"
 
 using json = nlohmann::json;
 
-constexpr UINT WM_TRAY_ICON        = WM_APP + 1;
-constexpr UINT WM_APP_LOOKUP_DONE  = WM_APP + 201;
-constexpr UINT WM_APP_DL_PROGRESS  = WM_APP + 202;
-constexpr UINT WM_APP_INPUT_DONE   = WM_APP + 203;
-constexpr UINT WM_APP_LOOKUP_UPDATE = WM_APP + 204;
+constexpr UINT WM_TRAY_ICON           = WM_APP + 1;
+constexpr UINT WM_APP_LOOKUP_DONE     = WM_APP + 201;
+constexpr UINT WM_APP_DL_PROGRESS     = WM_APP + 202;
+constexpr UINT WM_APP_INPUT_DONE      = WM_APP + 203;
+constexpr UINT WM_APP_LOOKUP_UPDATE   = WM_APP + 204;
+constexpr UINT WM_APP_UPDATE_RESULT   = WM_APP + 205;
+constexpr UINT WM_APP_UPDATE_PROGRESS = WM_APP + 206;
 constexpr UINT_PTR TIMER_HOLD      = 1;
 
 constexpr UINT ID_TRAY_CONSOLE     = 1001;
@@ -65,6 +68,9 @@ struct AppState {
     std::string pending_popup_json;
     std::string pending_dl_json;
     std::string pending_input_json;
+    std::string pending_update_json;
+    std::string pending_update_prog_json;
+    std::atomic<bool> update_busy{false};
 };
 
 static AppState g_app;
@@ -91,12 +97,15 @@ static json config_to_json(const AppConfig& c) {
         {"silent_on_close", c.silent_on_close},
         {"onboarding_done", c.onboarding_done},
         {"region", c.region},
+        {"ui_lang", c.ui_lang},
         {"tts_source", c.tts_source},
         {"privacy_mode", c.privacy_mode},
         {"enter_to_translate", c.enter_to_translate},
         {"ocr_hotkey_enabled", c.ocr_hotkey_enabled},
         {"ocr_hotkey", c.ocr_hotkey},
         {"ocr_chord_enabled", c.ocr_chord_enabled},
+        {"ocr_provider", c.ocr_provider},
+        {"ocr_api_key", c.ocr_api_key},
         {"popup_style_json", c.popup_style_json},
         {"online_fallback", c.online_fallback},
         {"online_engine", c.online_engine},
@@ -167,6 +176,7 @@ static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool p
         {"animations_enabled", cfg.animations_enabled},
         {"tts_source", cfg.tts_source},
         {"region", cfg.region},
+        {"ui_lang", cfg.ui_lang},
         {"privacy_mode", cfg.privacy_mode},
         {"privacy_confirm", privacy_confirm},
         {"popup_style_json", cfg.popup_style_json},
@@ -231,9 +241,16 @@ static void send_console_full_state() {
 
     json payload = {
         {"type", "state"},
+        {"app_version", updater::kCurrentVersion},
         {"config", config_to_json(g_app.config)},
         {"catalog", catalog_to_json(g_app.dict_mgr->get_catalog())},
         {"ocr_installed", ocr::is_installed()},
+        {"ocr_providers", {
+            {"winrt", ocr::is_provider_installed("winrt")},
+            {"rapidocr", ocr::is_provider_installed("rapidocr")},
+            {"ocrspace", ocr::is_provider_installed("ocrspace")},
+            {"vision_ai", ocr::is_provider_installed("vision_ai")}
+        }},
         {"vocab", v_arr},
         {"vocab_folders", f_arr},
         {"history", h_arr},
@@ -338,6 +355,65 @@ static void handle_popup_message(const std::string& raw) {
     } catch (...) {}
 }
 
+static void start_update_check(bool silent) {
+    if (g_app.update_busy.exchange(true)) return;
+    std::thread([silent]() {
+        auto info = updater::check_for_update();
+        g_app.update_busy.store(false);
+        json msg = {
+            {"type", "update_result"},
+            {"silent", silent},
+            {"ok", info.ok},
+            {"has_update", info.has_update},
+            {"current_version", info.current_version},
+            {"latest_version", info.latest_version},
+            {"released_at", info.released_at},
+            {"notes", info.notes},
+            {"download_url", info.download_url},
+            {"sha256", info.sha256},
+            {"error", info.error}
+        };
+        {
+            std::lock_guard<std::mutex> lk(g_app.pending_mu);
+            g_app.pending_update_json = dump_json(msg);
+        }
+        PostMessageW(g_app.msg_hwnd, WM_APP_UPDATE_RESULT, 0, 0);
+    }).detach();
+}
+
+static void start_update_download(const std::string& url, const std::string& sha256) {
+    if (g_app.update_busy.exchange(true)) return;
+    std::thread([url, sha256]() {
+        auto push_prog = [](int pct, const std::string& stage, bool done, bool ok, const std::string& err) {
+            json msg = {
+                {"type", "update_progress"},
+                {"progress", pct},
+                {"stage", stage},
+                {"done", done},
+                {"ok", ok},
+                {"error", err}
+            };
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                g_app.pending_update_prog_json = dump_json(msg);
+            }
+            PostMessageW(g_app.msg_hwnd, WM_APP_UPDATE_PROGRESS, (done && ok) ? 1 : 0, 0);
+        };
+
+        std::string err;
+        bool ok = updater::download_and_launch_installer(
+            url, sha256,
+            [&](int pct, const std::string& st) { push_prog(pct, st, false, false, ""); },
+            err);
+        g_app.update_busy.store(false);
+        if (ok) {
+            push_prog(100, "已启动新版安装程序，正在退出旧版…", true, true, "");
+        } else {
+            push_prog(0, "更新失败", true, false, err);
+        }
+    }).detach();
+}
+
 static void handle_console_message(const std::string& raw) {
     try {
         auto j = json::parse(raw);
@@ -373,6 +449,7 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.trigger_hotkey = c.value("trigger_hotkey", g_app.config.trigger_hotkey);
             g_app.config.hotkey_mode = c.value("hotkey_mode", g_app.config.hotkey_mode);
             g_app.config.theme = c.value("theme", g_app.config.theme);
+            g_app.config.ui_lang = c.value("ui_lang", g_app.config.ui_lang);
             g_app.config.acrylic_enabled = c.value("acrylic_enabled", g_app.config.acrylic_enabled);
             g_app.config.incognito_mode = c.value("incognito_mode", g_app.config.incognito_mode);
             g_app.config.font_size = c.value("font_size", g_app.config.font_size);
@@ -389,6 +466,8 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.ocr_hotkey_enabled = c.value("ocr_hotkey_enabled", g_app.config.ocr_hotkey_enabled);
             g_app.config.ocr_hotkey = c.value("ocr_hotkey", g_app.config.ocr_hotkey);
             g_app.config.ocr_chord_enabled = c.value("ocr_chord_enabled", g_app.config.ocr_chord_enabled);
+            g_app.config.ocr_provider = c.value("ocr_provider", g_app.config.ocr_provider);
+            g_app.config.ocr_api_key = c.value("ocr_api_key", g_app.config.ocr_api_key);
             if (c.contains("popup_style_json") && c["popup_style_json"].is_string()) {
                 g_app.config.popup_style_json = c["popup_style_json"].get<std::string>();
             }
@@ -435,15 +514,35 @@ static void handle_console_message(const std::string& raw) {
             g_app.storage.save_config(g_app.config);
             send_console_full_state();
         } else if (action == "install_ocr_pack") {
-            std::string status;
-            bool ok = ocr::install_pack(status);
-            json toast = {{"type", "toast"}, {"ok", ok}, {"message", status}};
+            std::string prov = j.value("provider", "winrt");
+            if (prov == "rapidocr") {
+                json tip = {{"type", "toast"}, {"ok", true}, {"message", "正在下载 RapidOCR (PP-OCRv4 ~24 MB)，请稍候…"}};
+                g_app.console_win.post_json(dump_json(tip));
+            }
+            std::thread([prov]() {
+                std::string status;
+                bool ok = ocr::install_pack(status, prov);
+                if (ok) {
+                    g_app.config.ocr_provider = prov;
+                    g_app.storage.save_config(g_app.config);
+                }
+                json toast = {{"type", "toast"}, {"ok", ok}, {"message", status}};
+                {
+                    std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                    g_app.pending_dl_json = dump_json(toast);
+                }
+                PostMessageW(g_app.msg_hwnd, WM_APP_DL_PROGRESS, 1, 0);
+            }).detach();
+        } else if (action == "uninstall_ocr_pack") {
+            std::string prov = j.value("provider", "winrt");
+            ocr::uninstall_pack(prov);
+            json toast = {{"type", "toast"}, {"ok", true}, {"message", "OCR 拓展包已卸载"}};
             g_app.console_win.post_json(dump_json(toast));
             send_console_full_state();
-        } else if (action == "uninstall_ocr_pack") {
-            ocr::uninstall_pack();
-            json toast = {{"type", "toast"}, {"ok", true}, {"message", "本地 OCR 拓展包已卸载"}};
-            g_app.console_win.post_json(dump_json(toast));
+        } else if (action == "set_ocr_provider") {
+            std::string prov = j.value("provider", "winrt");
+            g_app.config.ocr_provider = prov;
+            g_app.storage.save_config(g_app.config);
             send_console_full_state();
         } else if (action == "start_ocr_snip") {
             PostMessageW(g_app.msg_hwnd, WM_APP_OCR_TRIGGER, 0, 0);
@@ -608,6 +707,17 @@ static void handle_console_message(const std::string& raw) {
         } else if (action == "clear_history") {
             g_app.storage.clear_history();
             send_console_full_state();
+        } else if (action == "set_ui_lang") {
+            std::string lang = j.value("ui_lang", "zh");
+            g_app.config.ui_lang = (lang == "en") ? "en" : "zh";
+            g_app.storage.save_config(g_app.config);
+            send_console_full_state();
+        } else if (action == "check_update") {
+            start_update_check(false);
+        } else if (action == "download_update") {
+            std::string url = j.value("download_url", "");
+            std::string sha = j.value("sha256", "");
+            if (!url.empty()) start_update_download(url, sha);
         } else if (action == "add_vocab_from_history") {
             VocabItem v;
             v.word = j.value("word", "");
@@ -884,6 +994,7 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             ocr::start_snip(
                 g_app.hInst,
+                g_app.config,
                 [](std::string text, POINT anchor, std::string err) {
                     if (!err.empty() || text.empty()) {
                         LookupResponse r;
@@ -987,6 +1098,34 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
 
+        case WM_APP_UPDATE_RESULT: {
+            std::string payload;
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                payload = g_app.pending_update_json;
+            }
+            if (g_app.console_win.is_created() && !payload.empty()) {
+                g_app.console_win.post_json(payload);
+            }
+            return 0;
+        }
+
+        case WM_APP_UPDATE_PROGRESS: {
+            std::string payload;
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                payload = g_app.pending_update_prog_json;
+            }
+            if (g_app.console_win.is_created() && !payload.empty()) {
+                g_app.console_win.post_json(payload);
+            }
+            if (wp == 1) {
+                // Installer launched successfully; exit current instance so files can be replaced cleanly
+                PostQuitMessage(0);
+            }
+            return 0;
+        }
+
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;
@@ -1064,6 +1203,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
 
     // Always open console window on app launch (no silent startup)
     open_console_window();
+
+    // Perform one silent background update check shortly after launch
+    std::thread([]() {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        start_update_check(true);
+    }).detach();
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0)) {

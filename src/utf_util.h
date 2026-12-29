@@ -221,6 +221,30 @@ inline std::filesystem::path data_dir() {
         std::filesystem::path local_dir(appdata);
         free(appdata);
         base = local_dir / L"WinkUp";
+        std::filesystem::path legacy = local_dir / L"ForceLook";
+        std::error_code ec;
+        // One-time migration from the legacy ForceLook data directory
+        if (!std::filesystem::exists(base, ec) && std::filesystem::exists(legacy, ec)) {
+            std::filesystem::rename(legacy, base, ec);
+            if (ec) {
+                // Rename failed (e.g. legacy files are locked): copy the essential data
+                ec.clear();
+                std::filesystem::create_directories(base, ec);
+                for (const wchar_t* name : {L"userdata.sqlite", L"userdata.sqlite-wal", L"userdata.sqlite-shm"}) {
+                    std::filesystem::path src = legacy / name;
+                    if (std::filesystem::exists(src, ec)) {
+                        std::filesystem::copy_file(src, base / name, std::filesystem::copy_options::overwrite_existing, ec);
+                    }
+                }
+                std::filesystem::path old_dicts = legacy / L"dicts";
+                if (std::filesystem::exists(old_dicts, ec)) {
+                    std::filesystem::create_directories(base / L"dicts", ec);
+                    std::filesystem::copy(old_dicts, base / L"dicts",
+                                          std::filesystem::copy_options::recursive |
+                                          std::filesystem::copy_options::overwrite_existing, ec);
+                }
+            }
+        }
     } else {
         base = exe_dir() / L"data";
     }

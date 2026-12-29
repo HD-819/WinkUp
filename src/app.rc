@@ -1,12 +1,13 @@
 #pragma code_page(65001)
 #include <windows.h>
 #include "resource.h"
+#include "version.h"
 
 IDI_APP_ICON ICON "../assets/winkup.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,0,0,0
- PRODUCTVERSION 1,0,0,0
+ FILEVERSION WINKUP_VER_MAJOR,WINKUP_VER_MINOR,WINKUP_VER_PATCH,0
+ PRODUCTVERSION WINKUP_VER_MAJOR,WINKUP_VER_MINOR,WINKUP_VER_PATCH,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -19,11 +20,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "WinkUp"
             VALUE "FileDescription", "WinkUp - 全局划词翻译"
-            VALUE "FileVersion", "1.0.0.0"
+            VALUE "FileVersion", WINKUP_VERSION_RC_STR
             VALUE "InternalName", "WinkUp"
             VALUE "OriginalFilename", "WinkUp.exe"
             VALUE "ProductName", "WinkUp"
-            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "ProductVersion", WINKUP_VERSION_RC_STR
         END
     END
     BLOCK "VarFileInfo"

@@ -1,0 +1,13 @@
+{
+  "name": "winkup-update",
+  "compatibility_date": "2025-01-01",
+  "assets": {
+    "directory": "./public"
+  },
+  "routes": [
+    {
+      "pattern": "update.winkup.funcdle.win",
+      "custom_domain": true
+    }
+  ]
+}

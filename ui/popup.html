@@ -754,6 +754,95 @@ let currentData = null;
 let activeTabIdx = 0;
 let pinned = false;
 let historySkipped = false;
+let uiLang = 'zh';
+
+const POPUP_I18N = {
+  zh: {
+    onlineLookup: '在线查询',
+    querying: '查询中…',
+    addVocab: '添加至生词本',
+    savedVocab: '已加生词本',
+    confirmRemove: '确认移出？',
+    addNote: '添加备注',
+    noted: '已备注',
+    noHistory: '不计入历史',
+    incognito: '无痕模式中',
+    historyIgnored: '已忽略历史',
+    notePlaceholder: '添加备注（填写后自动存入生词本）…',
+    noteHint: 'Ctrl + Enter 保存 · Esc 取消',
+    cancel: '取消',
+    save: '保存',
+    confirmDelNote: '确认删备注？',
+    examples: '双语例句',
+    privacyNote: '隐私模式已开启：本地词典未匹配到释义，文本尚未发送至在线服务器。',
+    reqOnline: '请求在线查询',
+    reqOnlineLoading: '正在请求在线翻译…',
+    noResult: '未找到释义',
+    loadingOnline: '暂无释义，正在查找在线翻译…',
+    onlineHint: '来自在线翻译 · 可在控制台下载离线词典获取完整释义',
+    sourcePrefix: '释义来源：',
+    pinTitle: '固定窗口（固定后可拖动）',
+    closeTitle: '关闭 (Esc)',
+    copyTitle: '复制译文',
+    consoleTitle: '打开控制台',
+    speakTitle: '播放读音',
+    ttsTitle: '点击展开选择读音提供商',
+    noteBtnTitle: '为当前词条添加备注（填写后自动存入生词本）',
+    notePreviewPrefix: '备注：',
+    notePreviewSuffix: '（点击编辑）',
+    exch: { p: '过去式', d: '过去分词', i: '现在分词', '3': '第三人称', s: '复数', r: '比较级', t: '最高级', '0': '原型' }
+  },
+  en: {
+    onlineLookup: 'Online',
+    querying: 'Loading…',
+    addVocab: 'Save Word',
+    savedVocab: 'Saved',
+    confirmRemove: 'Remove?',
+    addNote: 'Add Note',
+    noted: 'Noted',
+    noHistory: 'No History',
+    incognito: 'Incognito',
+    historyIgnored: 'Skipped',
+    notePlaceholder: 'Add a note (auto-saves word to Vocabulary)…',
+    noteHint: 'Ctrl + Enter to save · Esc to cancel',
+    cancel: 'Cancel',
+    save: 'Save',
+    confirmDelNote: 'Clear Note?',
+    examples: 'Examples',
+    privacyNote: 'Privacy Mode is on: no local dictionary match found. Text has not been sent online.',
+    reqOnline: 'Query Online',
+    reqOnlineLoading: 'Fetching online translation…',
+    noResult: 'No definition found',
+    loadingOnline: 'Looking up online translation…',
+    onlineHint: 'From online translation · Download offline dicts in Console for full entries',
+    sourcePrefix: 'Source: ',
+    pinTitle: 'Pin window (drag when pinned)',
+    closeTitle: 'Close (Esc)',
+    copyTitle: 'Copy translation',
+    consoleTitle: 'Open Console',
+    speakTitle: 'Play pronunciation',
+    ttsTitle: 'Choose TTS voice provider',
+    noteBtnTitle: 'Add a note (auto-saves word to Vocabulary)',
+    notePreviewPrefix: 'Note: ',
+    notePreviewSuffix: ' (click to edit)',
+    exch: { p: 'Past', d: 'Past Part.', i: 'Pres. Part.', '3': '3rd Sg.', s: 'Plural', r: 'Comp.', t: 'Superl.', '0': 'Lemma' }
+  }
+};
+
+function pt(k) { return (POPUP_I18N[uiLang] || POPUP_I18N.zh)[k] || k; }
+
+function applyPopupStaticLang() {
+  document.getElementById('noteInput').placeholder = pt('notePlaceholder');
+  document.querySelector('.note-hint').textContent = pt('noteHint');
+  document.getElementById('noteCancelBtn').textContent = pt('cancel');
+  if (!noteDelConfirmArmed) document.getElementById('noteSaveBtn').textContent = pt('save');
+  document.getElementById('pinBtn').title = pt('pinTitle');
+  document.getElementById('closeBtn').title = pt('closeTitle');
+  document.getElementById('copyBtn').title = pt('copyTitle');
+  document.getElementById('consoleBtn').title = pt('consoleTitle');
+  document.getElementById('speakBtn').title = pt('speakTitle');
+  document.getElementById('ttsSwitchBtn').title = pt('ttsTitle');
+}
 
 function escapeHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -891,7 +980,7 @@ function parsePosLines(raw) {
 
 function formatExchange(ex) {
   if (!ex) return '';
-  const map = { p: '过去式', d: '过去分词', i: '现在分词', '3': '第三人称', s: '复数', r: '比较级', t: '最高级', '0': '原型' };
+  const map = pt('exch');
   const parts = [];
   ex.split('/').forEach(seg => {
     const [k, v] = seg.split(':');
@@ -924,13 +1013,13 @@ function renderEntry() {
       box.className = 'privacy-box';
       const note = document.createElement('div');
       note.className = 'privacy-note';
-      note.textContent = '隐私模式已开启：本地词典未匹配到释义，文本尚未发送至在线服务器。';
+      note.textContent = pt('privacyNote');
       const reqBtn = document.createElement('button');
       reqBtn.className = 'privacy-req-btn';
-      reqBtn.textContent = '请求在线查询';
+      reqBtn.textContent = pt('reqOnline');
       reqBtn.onclick = () => {
         reqBtn.disabled = true;
-        reqBtn.textContent = '正在请求在线翻译…';
+        reqBtn.textContent = pt('reqOnlineLoading');
         post({ action: 'confirm_online_lookup', query: currentData.query });
       };
       box.appendChild(note);
@@ -944,9 +1033,15 @@ function renderEntry() {
     d.className = 'err-msg';
     if (currentData && currentData.pending_online && !currentData.error) {
       d.className = 'err-msg loading-msg';
-      d.textContent = currentData.loading_text || '暂无释义，正在查找在线翻译…';
+      let lt = currentData.loading_text || pt('loadingOnline');
+      if (uiLang === 'en') {
+        if (lt.includes('检测中')) lt = 'Detecting text in selection…';
+        else if (lt.includes('在线翻译')) lt = 'Fetching online translation…';
+        else if (lt.includes('解析中')) lt = 'Looking up…';
+      }
+      d.textContent = lt;
     } else {
-      d.textContent = (currentData && currentData.error) || '未找到释义';
+      d.textContent = (currentData && currentData.error) || pt('noResult');
     }
     summaryList.appendChild(d);
     resizeToFit();
@@ -1043,7 +1138,7 @@ function renderEntry() {
     exBox.className = 'examples-block';
     const title = document.createElement('div');
     title.className = 'examples-title';
-    title.textContent = '双语例句';
+    title.textContent = pt('examples');
     exBox.appendChild(title);
     e.examples.forEach(ex => {
       const item = document.createElement('div');
@@ -1099,8 +1194,8 @@ function renderEntry() {
     hint.className = 'exchange-line';
     hint.style.marginTop = '0';
     hint.textContent = e.is_online
-      ? '来自在线翻译 · 可在控制台下载 ECDICT 离线词典获取完整英英释义与词形'
-      : `释义来源：${e.dict_name}`;
+      ? pt('onlineHint')
+      : `${pt('sourcePrefix')}${e.dict_name}`;
     detailBody.appendChild(hint);
   }
 
@@ -1133,6 +1228,8 @@ function renderResult(data) {
   if (!isUpdate) stopPronunciation();
 
   currentData = data;
+  uiLang = (data.ui_lang === 'en') ? 'en' : 'zh';
+  applyPopupStaticLang();
   activeTabIdx = 0;
   historySkipped = !!data.incognito;
 
@@ -1180,10 +1277,10 @@ function renderResult(data) {
     if (!hasOnline) {
       onlineBtn.style.display = 'inline-flex';
       onlineBtn.disabled = false;
-      onlineBtn.textContent = '在线查询';
+      onlineBtn.textContent = pt('onlineLookup');
       onlineBtn.onclick = () => {
         onlineBtn.disabled = true;
-        onlineBtn.textContent = '查询中…';
+        onlineBtn.textContent = pt('querying');
         post({ action: 'confirm_online_lookup', query: data.query });
       };
     } else {
@@ -1209,7 +1306,7 @@ function updateVocabButton(saved) {
   const lbl = document.getElementById('vocabLabel');
   const svg = document.getElementById('vocabSvg');
   btn.classList.toggle('active', saved);
-  lbl.textContent = saved ? '已加生词本' : '添加至生词本';
+  lbl.textContent = saved ? pt('savedVocab') : pt('addVocab');
   svg.style.fill = saved ? 'currentColor' : 'none';
 }
 
@@ -1218,8 +1315,8 @@ function updateNoteButton(note) {
   const lbl = document.getElementById('noteLabel');
   const has = !!(note && note.trim());
   btn.classList.toggle('active', has);
-  lbl.textContent = has ? '已备注' : '添加备注';
-  btn.title = has ? ('备注：' + note + '（点击编辑）') : '为当前词条添加备注（填写后自动存入生词本）';
+  lbl.textContent = has ? pt('noted') : pt('addNote');
+  btn.title = has ? (pt('notePreviewPrefix') + note + pt('notePreviewSuffix')) : pt('noteBtnTitle');
 }
 
 function updateNoHistoryButton(skipped, globalIncognito) {
@@ -1227,9 +1324,9 @@ function updateNoHistoryButton(skipped, globalIncognito) {
   const lbl = document.getElementById('noHistoryLabel');
   btn.classList.toggle('ignored', skipped);
   if (globalIncognito) {
-    lbl.textContent = '无痕模式中';
+    lbl.textContent = pt('incognito');
   } else {
-    lbl.textContent = skipped ? '已忽略历史' : '不计入历史';
+    lbl.textContent = skipped ? pt('historyIgnored') : pt('noHistory');
   }
 }
 
@@ -1253,16 +1350,17 @@ document.getElementById('header').addEventListener('mousedown', (e) => {
 });
 
 const TTS_CYCLE = [
-  { id: 'auto',         chip: '自动' },
-  { id: 'youdao_us',    chip: '有道美音' },
-  { id: 'youdao_uk',    chip: '有道英音' },
-  { id: 'baidu',        chip: '百度自然' },
-  { id: 'baidu_uk',     chip: '百度英音' },
-  { id: 'baidu_fast',   chip: '百度轻快' },
-  { id: 'youdao_multi', chip: '有道多语' },
-  { id: 'google',       chip: 'Google' },
-  { id: 'system',       chip: '离线语音' }
+  { id: 'auto',         chip: '自动',     en: 'Auto' },
+  { id: 'youdao_us',    chip: '有道美音', en: 'Youdao US' },
+  { id: 'youdao_uk',    chip: '有道英音', en: 'Youdao UK' },
+  { id: 'baidu',        chip: '百度自然', en: 'Baidu Std' },
+  { id: 'baidu_uk',     chip: '百度英音', en: 'Baidu UK' },
+  { id: 'baidu_fast',   chip: '百度轻快', en: 'Baidu Fast' },
+  { id: 'youdao_multi', chip: '有道多语', en: 'Youdao Multi' },
+  { id: 'google',       chip: 'Google',   en: 'Google' },
+  { id: 'system',       chip: '离线语音', en: 'System' }
 ];
+function ttsLabel(item) { return uiLang === 'en' ? item.en : item.chip; }
 let currentTtsSource = 'auto';
 let activeAudio = null;
 let activeTtsTimer = null;
@@ -1296,7 +1394,7 @@ function updateTtsChip() {
   currentTtsSource = src;
   const item = TTS_CYCLE.find(x => x.id === src) || TTS_CYCLE[0];
   const el = document.getElementById('ttsSwitchBtn');
-  if (el) el.textContent = item.chip + ' ▾';
+  if (el) el.textContent = ttsLabel(item) + ' ▾';
   renderTtsMenu();
 }
 
@@ -1307,7 +1405,7 @@ function renderTtsMenu() {
   TTS_CYCLE.forEach(item => {
     const opt = document.createElement('button');
     opt.className = 'tts-opt' + (item.id === currentTtsSource ? ' active' : '');
-    opt.innerHTML = `<span>${item.chip}</span>${item.id === currentTtsSource ? '<span>✓</span>' : ''}`;
+    opt.innerHTML = `<span>${ttsLabel(item)}</span>${item.id === currentTtsSource ? '<span>✓</span>' : ''}`;
     opt.onclick = (ev) => {
       ev.stopPropagation();
       currentTtsSource = item.id;
@@ -1477,7 +1575,7 @@ function disarmInlineConfirms() {
   noteDelConfirmArmed = false;
   clearTimeout(noteDelConfirmTimer);
   const sb = document.getElementById('noteSaveBtn');
-  if (sb) { sb.textContent = '保存'; sb.style.background = ''; }
+  if (sb) { sb.textContent = pt('save'); sb.style.background = ''; }
 }
 
 document.getElementById('vocabBtn').onclick = () => {
@@ -1490,7 +1588,7 @@ document.getElementById('vocabBtn').onclick = () => {
     const lbl = document.getElementById('vocabLabel');
     btn.classList.remove('active');
     btn.classList.add('ignored');
-    lbl.textContent = '确认移出？';
+    lbl.textContent = pt('confirmRemove');
     clearTimeout(vocabConfirmTimer);
     vocabConfirmTimer = setTimeout(() => {
       vocabConfirmArmed = false;
@@ -1529,12 +1627,12 @@ function submitPopupNote() {
   if (!note && currentData.vocab_note && !noteDelConfirmArmed) {
     noteDelConfirmArmed = true;
     const sb = document.getElementById('noteSaveBtn');
-    sb.textContent = '确认删备注？';
+    sb.textContent = pt('confirmDelNote');
     sb.style.background = 'var(--danger)';
     clearTimeout(noteDelConfirmTimer);
     noteDelConfirmTimer = setTimeout(() => {
       noteDelConfirmArmed = false;
-      sb.textContent = '保存';
+      sb.textContent = pt('save');
       sb.style.background = '';
     }, 3000);
     return;

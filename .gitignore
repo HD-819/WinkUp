@@ -1,20 +1,14 @@
-# Build artifacts
 build/
 dist/
+*.exe
 *.obj
 *.res
 *.pdb
 *.ilk
-*.exp
-*.lib.bak
-*.exe
 *.zip
-
-# IDE & local caches
-.vs/
-.vscode/
+*.7z
+*.sqlite
+*.db
+update_worker/public/*.exe
+update_worker/.wrangler/
 .wrangler/
-*.user
-*.suo
-Thumbs.db
-.DS_Store

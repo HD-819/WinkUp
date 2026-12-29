@@ -616,7 +616,7 @@
   .toast {
     position: fixed;
     right: 20px;
-    bottom: 20px;
+    bottom: 76px;
     padding: 9px 14px;
     border-radius: 10px;
     background: var(--toast-bg);
@@ -627,18 +627,86 @@
     transform: translateY(8px);
     transition: opacity 0.2s ease, transform 0.2s ease;
     pointer-events: none;
-    z-index: 20;
+    z-index: 45;
   }
   .toast.show { opacity: 1; transform: translateY(0); }
+
+  .floating-save-bar {
+    position: fixed;
+    right: 26px;
+    bottom: 20px;
+    z-index: 35;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 12px;
+    background: var(--solid-card);
+    border: 1px solid var(--border);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+    opacity: 0;
+    transform: translateY(14px);
+    pointer-events: none;
+    transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .floating-save-bar.visible {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+  .trigger-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 8px 0 6px;
+  }
+  .trigger-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--input-bg);
+    color: var(--text-sec);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .trigger-tab:hover { background: var(--card-strong); color: var(--text); }
+  .trigger-tab.active { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+  .trigger-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-sec);
+    opacity: 0.35;
+  }
+  .trigger-dot.on { background: var(--success); opacity: 1; }
+  .trigger-pane { display: none; }
+  .trigger-pane.active { display: block; }
+  .dirty-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    display: inline-block;
+  }
+  #page-settings, #page-personalize { padding-bottom: 70px; }
 </style>
 </head>
 <body>
 <div class="app">
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-row">
-        <img class="brand-icon" src="winkup-icon.png" alt="">
-        <h1>WinkUp</h1>
+      <div class="brand-row" style="justify-content:space-between;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <img class="brand-icon" src="winkup-icon.png" alt="">
+          <h1>WinkUp</h1>
+        </div>
+        <button class="btn" id="uiLangToggleBtn" style="height:24px;padding:0 8px;font-size:11px;" title="切换中文 / English">EN</button>
       </div>
       <p>全局划词翻译</p>
     </div>
@@ -661,7 +729,11 @@
       <span>个性化</span>
     </button>
 
-    <div class="sidebar-footer">
+    <div class="sidebar-footer" style="display:flex;flex-direction:column;gap:6px;">
+      <button class="btn" id="sidebarUpdateBtn" style="width:100%;height:32px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;">
+        <span style="font-size:12px;">检查更新 <span id="sidebarVerText" style="color:var(--text-sec);font-size:11px;">v1.2.0</span></span>
+        <span id="updateBadge" style="display:none;font-size:10.5px;padding:1px 6px;border-radius:99px;background:var(--danger);color:#fff;font-weight:600;">新版</span>
+      </button>
       <button class="btn" id="hideToTrayBtn" style="width:100%;height:auto;padding:9px 10px;text-align:left;display:flex;flex-direction:column;gap:2px;">
         <span class="sidebar-option-title">静默到后台</span>
         <span class="sidebar-option-sub">收起控制台，托盘继续守护划词</span>
@@ -783,67 +855,103 @@
         <h2>触发与偏好设置</h2>
         <div class="actions">
           <button class="btn" id="reopenGuideBtn">新手引导</button>
-          <button class="btn primary" id="saveCfgBtn">保存设置</button>
         </div>
       </div>
 
       <div class="card setting-group">
-        <h3>触发方式（可自由组合）</h3>
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">左键原地长按触发</div>
-            <div class="setting-sub">划词或指向单词后原地按住左键弹出翻译</div>
-          </div>
-          <input type="checkbox" class="switch" id="cfg_trigger_hold">
+        <h3>触发方式（点击分页分别配置）</h3>
+        <div class="trigger-tabs" id="triggerTabs">
+          <button type="button" class="trigger-tab active" data-tpane="hold"><span class="trigger-dot on" id="tdot_hold"></span>长按划词</button>
+          <button type="button" class="trigger-tab" data-tpane="hotkey"><span class="trigger-dot on" id="tdot_hotkey"></span>快捷键</button>
+          <button type="button" class="trigger-tab" data-tpane="middle"><span class="trigger-dot" id="tdot_middle"></span>鼠标中键</button>
+          <button type="button" class="trigger-tab" data-tpane="ocr"><span class="trigger-dot on" id="tdot_ocr"></span>截图 OCR</button>
         </div>
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">长按触发时长：<span id="holdMsVal">250</span> ms</div>
-            <div class="setting-sub">推荐 200ms–350ms，兼顾流畅与防误触</div>
+
+        <div class="trigger-pane active" id="tpane-hold">
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">左键原地长按触发</div>
+              <div class="setting-sub">划词或指向单词后原地按住左键弹出翻译</div>
+            </div>
+            <input type="checkbox" class="switch" id="cfg_trigger_hold">
           </div>
-          <input type="range" min="150" max="600" step="25" id="cfg_hold_ms" style="width:160px;">
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">长按触发时长：<span id="holdMsVal">250</span> ms</div>
+              <div class="setting-sub">推荐 200ms–350ms，兼顾流畅与防误触</div>
+            </div>
+            <input type="range" min="150" max="600" step="25" id="cfg_hold_ms" style="width:160px;">
+          </div>
         </div>
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">快捷键触发</div>
-            <div class="setting-sub">选中文本或指词后按一次快捷键立即弹出</div>
+
+        <div class="trigger-pane" id="tpane-hotkey">
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">快捷键触发</div>
+              <div class="setting-sub">选中文本或指词后按一次快捷键立即弹出</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <select id="cfg_hotkey_mode">
+                <option value="alt">轻按 Alt</option>
+                <option value="shift">轻按 Shift</option>
+                <option value="ctrl_d">Ctrl + D</option>
+              </select>
+              <input type="checkbox" class="switch" id="cfg_trigger_hotkey">
+            </div>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <select id="cfg_hotkey_mode">
-              <option value="alt">轻按 Alt</option>
-              <option value="shift">轻按 Shift</option>
-              <option value="ctrl_d">Ctrl + D</option>
+        </div>
+
+        <div class="trigger-pane" id="tpane-middle">
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">鼠标中键触发</div>
+              <div class="setting-sub">点击鼠标滚轮中键直接查词</div>
+            </div>
+            <input type="checkbox" class="switch" id="cfg_trigger_middle">
+          </div>
+        </div>
+
+        <div class="trigger-pane" id="tpane-ocr">
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">截图 OCR 识别快捷键</div>
+              <div class="setting-sub">需先在「下载中心 -> 可选功能」安装任意 OCR 拓展包</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <select id="cfg_ocr_hotkey">
+                <option value="alt_s">Alt + S</option>
+                <option value="ctrl_shift_s">Ctrl + Shift + S</option>
+                <option value="f2">F2</option>
+              </select>
+              <input type="checkbox" class="switch" id="cfg_ocr_hotkey_enabled">
+            </div>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">左右鼠标键同时按下触发截图识别</div>
+              <div class="setting-sub">任意界面同时按下鼠标左键与右键，全屏变暗框选识别文字</div>
+            </div>
+            <input type="checkbox" class="switch" id="cfg_ocr_chord_enabled">
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">截图 OCR 识别提供商</div>
+              <div class="setting-sub">需在「下载中心 -> 可选功能」安装对应引擎包；隐私模式下强制仅走本地引擎</div>
+            </div>
+            <select id="cfg_ocr_provider" style="max-width:260px;">
+              <option value="winrt">Windows 本地神经 OCR（离线免费）</option>
+              <option value="rapidocr">RapidOCR PP-OCRv4（免费本地高精度）</option>
+              <option value="ocrspace">OCR.space 云端多语种 OCR（免配置）</option>
+              <option value="vision_ai">AI 多模态视觉 OCR（手写/公式高精度）</option>
             </select>
-            <input type="checkbox" class="switch" id="cfg_trigger_hotkey">
           </div>
-        </div>
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">鼠标中键触发</div>
-            <div class="setting-sub">点击鼠标滚轮中键直接查词</div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">OCR API Key（选填）</div>
+              <div class="setting-sub">OCR.space 留空自动用免费公共 Key；AI 视觉留空自动复用下方 AI API Key</div>
+            </div>
+            <input class="text-input" type="password" id="cfg_ocr_api_key" style="width:260px;" placeholder="留空使用内置免费额度或下方 API Key">
           </div>
-          <input type="checkbox" class="switch" id="cfg_trigger_middle">
-        </div>
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">截图 OCR 识别快捷键</div>
-            <div class="setting-sub">需先在「下载中心 -> 可选功能」安装本地轻量 OCR 拓展包</div>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <select id="cfg_ocr_hotkey">
-              <option value="alt_s">Alt + S</option>
-              <option value="ctrl_shift_s">Ctrl + Shift + S</option>
-              <option value="f2">F2</option>
-            </select>
-            <input type="checkbox" class="switch" id="cfg_ocr_hotkey_enabled">
-          </div>
-        </div>
-        <div class="setting-row">
-          <div>
-            <div class="setting-label">左右鼠标键同时按下触发截图识别</div>
-            <div class="setting-sub">任意界面同时按下鼠标左键与右键，全屏变暗框选识别文字</div>
-          </div>
-          <input type="checkbox" class="switch" id="cfg_ocr_chord_enabled">
         </div>
       </div>
 
@@ -883,6 +991,16 @@
             <div class="setting-sub">开启后所有查询均不写入历史记录</div>
           </div>
           <input type="checkbox" class="switch" id="cfg_incognito">
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">界面语言</div>
+            <div class="setting-sub">切换控制台与划词弹窗的显示语言</div>
+          </div>
+          <select id="cfg_ui_lang">
+            <option value="zh">简体中文</option>
+            <option value="en">English</option>
+          </select>
         </div>
         <div class="setting-row">
           <div>
@@ -969,16 +1087,29 @@
           <input class="text-input" id="cfg_blacklist" style="width:280px;" placeholder="Photoshop.exe, cs2.exe">
         </div>
       </div>
+
+      <div class="card setting-group">
+        <h3>关于与软件更新</h3>
+        <div class="setting-row">
+          <div>
+            <div class="setting-label">当前版本：<span id="settingsVerText">v1.3.0</span></div>
+            <div class="setting-sub">启动时自动静默检查更新，更新源：update.winkup.funcdle.win</div>
+          </div>
+          <button class="btn" id="settingsCheckUpdateBtn">检查更新</button>
+        </div>
+      </div>
+
+      <div class="floating-save-bar" id="settingsSaveBar">
+        <span class="dirty-dot"></span>
+        <span style="font-size:12px;color:var(--text-sec);">有未保存更改</span>
+        <button class="btn primary" id="saveCfgBtn">保存设置</button>
+      </div>
     </section>
 
     <!-- Page 6: Personalization with Live Preview -->
     <section class="page" id="page-personalize">
       <div class="page-header">
         <h2>个性化</h2>
-        <div class="actions">
-          <button class="btn" id="resetPersonalizeBtn">恢复默认</button>
-          <button class="btn primary" id="savePersonalizeBtn">保存并应用</button>
-        </div>
       </div>
 
       <div style="display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,0.92fr);gap:18px;align-items:start;">
@@ -1122,6 +1253,12 @@
           </div>
         </div>
       </div>
+
+      <div class="floating-save-bar" id="personalizeSaveBar">
+        <span class="dirty-dot"></span>
+        <button class="btn" id="resetPersonalizeBtn">恢复默认</button>
+        <button class="btn primary" id="savePersonalizeBtn">保存并应用</button>
+      </div>
     </section>
   </main>
 </div>
@@ -1229,6 +1366,22 @@
   </div>
 </div>
 
+<div id="updateModal" style="display:none;position:fixed;inset:0;z-index:108;background:rgba(0,0,0,0.18);align-items:center;justify-content:center;">
+  <div style="width:430px;max-width:92vw;padding:22px 24px;border-radius:14px;background:var(--solid-bg, #ffffff);color:var(--text);border:1px solid var(--border);box-shadow:0 16px 44px rgba(0,0,0,0.22);">
+    <div id="updateModalTitle" style="font-size:17px;font-weight:700;margin-bottom:6px;">检查更新</div>
+    <div id="updateModalSub" style="font-size:12.5px;color:var(--text-sec);margin-bottom:12px;"></div>
+    <div id="updateModalNotes" style="display:none;max-height:180px;overflow-y:auto;padding:10px 12px;border-radius:9px;background:var(--card);border:1px solid var(--border);font-size:13px;line-height:1.6;white-space:pre-wrap;margin-bottom:14px;"></div>
+    <div id="updateProgWrap" style="display:none;margin-bottom:14px;">
+      <div id="updateProgText" style="font-size:12px;color:var(--text-sec);margin-bottom:5px;">准备下载…</div>
+      <div class="progress-bar" style="margin-top:0;"><div class="progress-fill" id="updateProgFill" style="width:0%"></div></div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" id="updateCloseBtn">关闭</button>
+      <button class="btn primary" id="updateInstallBtn" style="display:none;">一键下载并安装</button>
+    </div>
+  </div>
+</div>
+
 <script>
 const post = (obj) => window.chrome && window.chrome.webview && window.chrome.webview.postMessage(obj);
 
@@ -1236,9 +1389,36 @@ let state = { config: {}, catalog: [], vocab: [], history: [] };
 let translateView = { loading: false, query: '', result: null, tab: 0 };
 let settingsDirty = false;
 
+function syncTriggerDots() {
+  const setDot = (id, on) => { const el = document.getElementById(id); if (el) el.classList.toggle('on', !!on); };
+  setDot('tdot_hold', document.getElementById('cfg_trigger_hold').checked);
+  setDot('tdot_hotkey', document.getElementById('cfg_trigger_hotkey').checked);
+  setDot('tdot_middle', document.getElementById('cfg_trigger_middle').checked);
+  setDot('tdot_ocr', document.getElementById('cfg_ocr_hotkey_enabled').checked || document.getElementById('cfg_ocr_chord_enabled').checked);
+}
+
+document.getElementById('triggerTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.trigger-tab');
+  if (!btn) return;
+  document.querySelectorAll('#triggerTabs .trigger-tab').forEach(b => b.classList.toggle('active', b === btn));
+  document.querySelectorAll('.trigger-pane').forEach(p => p.classList.toggle('active', p.id === 'tpane-' + btn.dataset.tpane));
+});
+
+function setSettingsDirty(flag) {
+  settingsDirty = flag;
+  const bar = document.getElementById('settingsSaveBar');
+  if (bar) bar.classList.toggle('visible', !!flag);
+  syncTriggerDots();
+}
+
+function setPersonalizeDirty(flag) {
+  const bar = document.getElementById('personalizeSaveBar');
+  if (bar) bar.classList.toggle('visible', !!flag);
+}
+
 // Background lookups refresh the full state; never overwrite settings the user is still editing.
-document.getElementById('page-settings').addEventListener('input', () => { settingsDirty = true; });
-document.getElementById('page-settings').addEventListener('change', () => { settingsDirty = true; });
+document.getElementById('page-settings').addEventListener('input', () => setSettingsDirty(true));
+document.getElementById('page-settings').addEventListener('change', () => setSettingsDirty(true));
 
 let confirmPendingAction = null;
 function openConfirmModal(title, message, onConfirm) {
@@ -1485,9 +1665,15 @@ function syncEnterPrompt() {
   const en = chk ? chk.checked : true;
   const input = document.getElementById('translateInput');
   if (input) {
-    input.placeholder = en
-      ? '输入或粘贴单词、短语或句子（支持中英互译）…\n按 Enter 立即翻译，Ctrl + Enter 换行；已安装离线词典将优先命中。'
-      : '输入或粘贴单词、短语或句子（支持中英互译）…\n按 Ctrl + Enter 立即翻译，Enter 换行；已安装离线词典将优先命中。';
+    if (typeof consoleUiLang !== 'undefined' && consoleUiLang === 'en') {
+      input.placeholder = en
+        ? 'Type or paste a word, phrase, or paragraph (EN <-> ZH)…\nPress Enter to translate, Ctrl + Enter for newline.'
+        : 'Type or paste a word, phrase, or paragraph (EN <-> ZH)…\nPress Ctrl + Enter to translate, Enter for newline.';
+    } else {
+      input.placeholder = en
+        ? '输入或粘贴单词、短语或句子（支持中英互译）…\n按 Enter 立即翻译，Ctrl + Enter 换行；已安装离线词典将优先命中。'
+        : '输入或粘贴单词、短语或句子（支持中英互译）…\n按 Ctrl + Enter 立即翻译，Enter 换行；已安装离线词典将优先命中。';
+    }
   }
   if (!translateView.result && !translateView.loading) {
     renderTranslate();
@@ -1537,47 +1723,92 @@ document.getElementById('translateInput').addEventListener('keydown', (e) => {
 });
 
 /* ===================== 下载中心（可选功能 + 离线词典） ===================== */
+const OCR_ADDONS = [
+  {
+    id: 'rapidocr',
+    name: 'RapidOCR (PP-OCRv4 轻量本地离线模型·推荐)',
+    badge: '免费开源 · 100% 离线',
+    desc: '百度飞桨 PP-OCRv4 Mobile + 原生 C++ ONNX 引擎（免 Python、0 常驻内存），中英文混排、网页小字与复杂扫描 PDF 识别准确率极高。',
+    size: '~24 MB'
+  },
+  {
+    id: 'winrt',
+    name: 'Windows 本地轻量神经 OCR 拓展包',
+    badge: '极速轻量 · 0 上传',
+    desc: '基于 Windows 内置神经 OCR 引擎，内置 3x 高清放大、白边填充、暗黑模式自动反色与中英混排优先识别，体积极小。',
+    size: '< 0.2 MB'
+  },
+  {
+    id: 'ocrspace',
+    name: 'OCR.space 多语种云端高精度 OCR',
+    badge: '免配置 · 20+ 语种',
+    desc: '内置免费额度开箱即用（Engine 2 神经网络），擅长复杂版面、倾斜文字、艺术字及中/英/日/韩/德/法/西等多语种识别。',
+    size: '< 0.1 MB'
+  },
+  {
+    id: 'vision_ai',
+    name: 'AI 多模态视觉 OCR（OpenAI / 通义 VL / 智谱）',
+    badge: '手写 / 公式高精度',
+    desc: '直接复用设置页配置的 OpenAI 兼容视觉模型（如 gpt-4o-mini / Qwen2.5-VL / GLM-4V），适合手写体、数学公式与模糊古籍扫描件。',
+    size: '< 0.1 MB'
+  }
+];
+
 function renderAddons() {
   const el = document.getElementById('addonList');
   if (!el) return;
-  const installed = !!state.ocr_installed;
+  const provMap = state.ocr_providers || { winrt: !!state.ocr_installed };
+  const activeProv = (state.config && state.config.ocr_provider) || 'winrt';
   el.innerHTML = '';
-  const card = document.createElement('div');
-  card.className = 'card dict-card';
-  card.innerHTML = `
-    <div class="dict-info">
-      <div class="dict-title">
-        <span>本地轻量 OCR 截图识别拓展包</span>
-        <span class="lang-pill">本地离线 · 0 上传</span>
-      </div>
-      <div class="dict-desc">支持快捷键（默认 Alt+S）或左右鼠标键同时按下，全屏暗幕框选识别屏幕任意图片/PDF 文字并直通翻译链路。基于 Windows 本地轻量神经网络引擎，不占用常驻内存。</div>
-      <div class="dict-meta">
-        <span>体积: &lt; 0.2 MB</span>
-        <span>${installed ? '状态: 已安装并就绪' : '状态: 未安装'}</span>
-      </div>
-    </div>`;
-  const acts = document.createElement('div');
-  acts.className = 'actions';
-  if (installed) {
-    const testBtn = document.createElement('button');
-    testBtn.className = 'btn';
-    testBtn.textContent = '立即截图识别';
-    testBtn.onclick = () => post({ action: 'start_ocr_snip' });
-    acts.appendChild(testBtn);
-    const unBtn = document.createElement('button');
-    unBtn.className = 'btn danger';
-    unBtn.textContent = '卸载';
-    unBtn.onclick = () => post({ action: 'uninstall_ocr_pack' });
-    acts.appendChild(unBtn);
-  } else {
-    const insBtn = document.createElement('button');
-    insBtn.className = 'btn primary';
-    insBtn.textContent = '下载安装';
-    insBtn.onclick = () => post({ action: 'install_ocr_pack' });
-    acts.appendChild(insBtn);
-  }
-  card.appendChild(acts);
-  el.appendChild(card);
+
+  OCR_ADDONS.forEach(item => {
+    const installed = !!provMap[item.id];
+    const isActive = installed && activeProv === item.id;
+    const card = document.createElement('div');
+    card.className = 'card dict-card';
+    card.innerHTML = `
+      <div class="dict-info">
+        <div class="dict-title">
+          <span>${escapeHtml(item.name)}</span>
+          <span class="lang-pill">${escapeHtml(item.badge)}</span>
+          ${isActive ? '<span class="lang-pill" style="background:rgba(34,160,107,0.16);color:var(--success);">当前默认</span>' : ''}
+        </div>
+        <div class="dict-desc">${escapeHtml(item.desc)}</div>
+        <div class="dict-meta">
+          <span>体积: ${escapeHtml(item.size)}</span>
+          <span>${installed ? '状态: 已安装' : '状态: 未安装'}</span>
+        </div>
+      </div>`;
+    const acts = document.createElement('div');
+    acts.className = 'actions';
+    if (installed) {
+      if (!isActive) {
+        const useBtn = document.createElement('button');
+        useBtn.className = 'btn primary';
+        useBtn.textContent = '设为默认';
+        useBtn.onclick = () => post({ action: 'set_ocr_provider', provider: item.id });
+        acts.appendChild(useBtn);
+      }
+      const testBtn = document.createElement('button');
+      testBtn.className = 'btn';
+      testBtn.textContent = '立即截图识别';
+      testBtn.onclick = () => post({ action: 'start_ocr_snip' });
+      acts.appendChild(testBtn);
+      const unBtn = document.createElement('button');
+      unBtn.className = 'btn danger';
+      unBtn.textContent = '卸载';
+      unBtn.onclick = () => post({ action: 'uninstall_ocr_pack', provider: item.id });
+      acts.appendChild(unBtn);
+    } else {
+      const insBtn = document.createElement('button');
+      insBtn.className = 'btn primary';
+      insBtn.textContent = '下载安装';
+      insBtn.onclick = () => post({ action: 'install_ocr_pack', provider: item.id });
+      acts.appendChild(insBtn);
+    }
+    card.appendChild(acts);
+    el.appendChild(card);
+  });
 }
 
 let activeDictLang = 'all';
@@ -2128,6 +2359,9 @@ function renderConfig() {
   document.getElementById('cfg_ocr_hotkey_enabled').checked = c.ocr_hotkey_enabled !== false;
   document.getElementById('cfg_ocr_hotkey').value = c.ocr_hotkey || 'alt_s';
   document.getElementById('cfg_ocr_chord_enabled').checked = c.ocr_chord_enabled !== false;
+  document.getElementById('cfg_ocr_provider').value = c.ocr_provider || 'winrt';
+  document.getElementById('cfg_ocr_api_key').value = c.ocr_api_key || '';
+  syncTriggerDots();
 
   // Sync Input Translation page bottom controls
   const enterEn = c.enter_to_translate !== false;
@@ -2149,7 +2383,9 @@ function renderConfig() {
   populatePreferredSources();
 
   document.getElementById('cfg_incognito').checked = !!c.incognito_mode;
+  document.getElementById('cfg_ui_lang').value = (c.ui_lang === 'en') ? 'en' : 'zh';
   document.getElementById('cfg_theme').value = c.theme || 'auto';
+  applyConsoleLang((c.ui_lang === 'en') ? 'en' : 'zh');
   document.getElementById('cfg_acrylic').checked = c.acrylic_enabled !== false;
   document.getElementById('cfg_online_fallback').checked = c.online_fallback !== false;
   document.getElementById('cfg_online_engine').value = c.online_engine || 'google';
@@ -2284,6 +2520,73 @@ document.getElementById('cfg_font_size').oninput = (e) => {
   document.getElementById('fontSizeVal').textContent = e.target.value + ' px';
 };
 
+/* ===================== 检查更新 ===================== */
+let latestUpdateInfo = null;
+
+function openUpdateModal(info) {
+  const modal = document.getElementById('updateModal');
+  const title = document.getElementById('updateModalTitle');
+  const sub = document.getElementById('updateModalSub');
+  const notes = document.getElementById('updateModalNotes');
+  const progWrap = document.getElementById('updateProgWrap');
+  const installBtn = document.getElementById('updateInstallBtn');
+
+  progWrap.style.display = 'none';
+  document.getElementById('updateProgFill').style.width = '0%';
+  installBtn.disabled = false;
+  installBtn.textContent = '一键下载并安装';
+
+  if (!info.ok) {
+    title.textContent = '检查更新失败';
+    sub.textContent = info.error || '无法连接到更新服务器';
+    notes.style.display = 'none';
+    installBtn.style.display = 'none';
+  } else if (info.has_update) {
+    title.textContent = `发现新版本 v${info.latest_version}`;
+    sub.textContent = `当前版本 v${info.current_version}${info.released_at ? ' · 发布日期 ' + info.released_at : ''}`;
+    notes.textContent = info.notes || '包含功能优化与问题修复。';
+    notes.style.display = 'block';
+    installBtn.style.display = 'inline-flex';
+  } else {
+    title.textContent = '已是最新版本';
+    sub.textContent = `当前版本 v${info.current_version} 已是最新（服务器最新 v${info.latest_version}）`;
+    notes.style.display = 'none';
+    installBtn.style.display = 'none';
+  }
+  modal.style.display = 'flex';
+}
+
+function triggerManualUpdateCheck() {
+  if (latestUpdateInfo && latestUpdateInfo.ok && latestUpdateInfo.has_update) {
+    openUpdateModal(latestUpdateInfo);
+    return;
+  }
+  showToast('正在检查更新…');
+  post({ action: 'check_update' });
+}
+
+document.getElementById('sidebarUpdateBtn').onclick = triggerManualUpdateCheck;
+document.getElementById('settingsCheckUpdateBtn').onclick = () => {
+  latestUpdateInfo = null;
+  triggerManualUpdateCheck();
+};
+document.getElementById('updateCloseBtn').onclick = () => {
+  document.getElementById('updateModal').style.display = 'none';
+};
+document.getElementById('updateInstallBtn').onclick = () => {
+  if (!latestUpdateInfo || !latestUpdateInfo.download_url) return;
+  const btn = document.getElementById('updateInstallBtn');
+  btn.disabled = true;
+  btn.textContent = '下载中…';
+  document.getElementById('updateProgWrap').style.display = 'block';
+  document.getElementById('updateProgText').textContent = '正在连接下载服务器…';
+  post({
+    action: 'download_update',
+    download_url: latestUpdateInfo.download_url,
+    sha256: latestUpdateInfo.sha256 || ''
+  });
+};
+
 document.getElementById('hideToTrayBtn').onclick = () => {
   post({ action: 'hide_to_tray' });
 };
@@ -2302,7 +2605,7 @@ document.getElementById('modalExitBtn').onclick = () => {
 document.getElementById('saveCfgBtn').onclick = () => {
   const bl = document.getElementById('cfg_blacklist').value
     .split(',').map(s => s.trim()).filter(Boolean);
-  settingsDirty = false;
+  setSettingsDirty(false);
   post({
     action: 'save_config',
     config: {
@@ -2314,10 +2617,13 @@ document.getElementById('saveCfgBtn').onclick = () => {
       ocr_hotkey_enabled: document.getElementById('cfg_ocr_hotkey_enabled').checked,
       ocr_hotkey: document.getElementById('cfg_ocr_hotkey').value,
       ocr_chord_enabled: document.getElementById('cfg_ocr_chord_enabled').checked,
+      ocr_provider: document.getElementById('cfg_ocr_provider').value,
+      ocr_api_key: document.getElementById('cfg_ocr_api_key').value.trim(),
       privacy_mode: !!(state.config && state.config.privacy_mode),
       enter_to_translate: document.getElementById('enterTranslateChk').checked,
       popup_style_json: JSON.stringify(collectPersonalizeStyle()),
       incognito_mode: document.getElementById('cfg_incognito').checked,
+      ui_lang: document.getElementById('cfg_ui_lang').value,
       theme: document.getElementById('cfg_theme').value,
       acrylic_enabled: document.getElementById('cfg_acrylic').checked,
       font_size: parseInt(document.getElementById('cfg_font_size').value, 10) || 14,
@@ -2497,20 +2803,220 @@ function loadPersonalizeFromConfig(rawJson) {
   updatePersonalizePreview();
 }
 
-document.getElementById('page-personalize').addEventListener('input', updatePersonalizePreview);
-document.getElementById('page-personalize').addEventListener('change', updatePersonalizePreview);
+document.getElementById('page-personalize').addEventListener('input', () => { updatePersonalizePreview(); setPersonalizeDirty(true); });
+document.getElementById('page-personalize').addEventListener('change', () => { updatePersonalizePreview(); setPersonalizeDirty(true); });
 window.addEventListener('resize', () => {
   if (document.getElementById('page-personalize').classList.contains('active')) updatePersonalizePreview();
 });
 document.getElementById('savePersonalizeBtn').onclick = () => {
+  setPersonalizeDirty(false);
   post({ action: 'save_popup_style', popup_style_json: JSON.stringify(collectPersonalizeStyle()) });
   showToast('个性化设置已保存并生效');
 };
 document.getElementById('resetPersonalizeBtn').onclick = () => {
+  setPersonalizeDirty(false);
   personalizeLoaded = false;
   loadPersonalizeFromConfig(JSON.stringify(DEFAULT_STYLE));
   post({ action: 'save_popup_style', popup_style_json: '' });
   showToast('已恢复默认外观');
+};
+
+/* ===================== 中/英双语界面切换 ===================== */
+let consoleUiLang = 'zh';
+const EN_DICT = {
+  '全局划词翻译': 'Global Text Lookup',
+  '输入翻译': 'Translate',
+  '下载中心': 'Downloads',
+  '生词本': 'Vocabulary',
+  '查询历史': 'History',
+  '触发与偏好设置': 'Settings',
+  '个性化': 'Personalize',
+  '静默到后台': 'Minimize to Tray',
+  '收起控制台，托盘继续守护划词': 'Hide console and keep tray active',
+  '截图识别': 'Screenshot OCR',
+  '清空': 'Clear',
+  '翻译': 'Translate',
+  '翻译中…': 'Translating…',
+  'Enter 直接翻译（Ctrl + Enter 换行）': 'Press Enter to translate (Ctrl+Enter for newline)',
+  '无痕模式：关': 'Incognito: Off',
+  '无痕模式：开': 'Incognito: On',
+  '隐私模式：关': 'Privacy: Off',
+  '隐私模式：开': 'Privacy: On',
+  '隐私模式开启后，未命中本地词典时绝不自动联网发送文本': 'In Privacy Mode, unmatched queries are never sent online without your click',
+  '开始输入翻译': 'Start Translating',
+  '支持英译中与中译英': 'EN <-> ZH Bidirectional',
+  '离线词典优先命中': 'Offline Dicts First',
+  '长句自动走在线翻译': 'Auto Online for Sentences',
+  '可选功能': 'Add-ons',
+  '离线词典': 'Dictionaries',
+  '导入本地词典': 'Import Local Dict',
+  '可选功能（拓展包）': 'Optional Add-ons',
+  '按需安装': 'On Demand',
+  '离线词典（按语种分类）': 'Offline Dictionaries (By Language)',
+  '全部语种': 'All',
+  '英汉 / 英英': 'EN -> ZH / EN',
+  '汉英（中译英）': 'ZH -> EN',
+  '日语 / 韩语': 'JA / KO',
+  '德 / 法 / 西 / 意': 'DE / FR / ES / IT',
+  '本地导入': 'Local',
+  '导出 CSV': 'Export CSV',
+  '导出 Anki': 'Export Anki',
+  '全部生词': 'All Words',
+  '未分类': 'Uncategorized',
+  '加备注': 'Add Note',
+  '改备注': 'Edit Note',
+  '删备注': 'Delete Note',
+  '移除': 'Remove',
+  '改名': 'Rename',
+  '保存': 'Save',
+  '取消': 'Cancel',
+  '清空全部历史': 'Clear All History',
+  '加生词本': 'Save Word',
+  '删除': 'Delete',
+  '加载更多': 'Load More',
+  '新手引导': 'Quick Guide',
+  '保存设置': 'Save Settings',
+  '触发方式（可自由组合）': 'Trigger Methods',
+  '左键原地长按触发': 'Hold Left Click to Lookup',
+  '划词或指向单词后原地按住左键弹出翻译': 'Select or point at a word and hold left mouse button',
+  '推荐 200ms–350ms，兼顾流畅与防误触': '200–350 ms recommended for smooth and accidental-free lookup',
+  '快捷键触发': 'Hotkey Trigger',
+  '选中文本或指词后按一次快捷键立即弹出': 'Tap hotkey after selecting or hovering text',
+  '鼠标中键触发': 'Middle Click Trigger',
+  '点击鼠标滚轮中键直接查词': 'Click middle mouse button to look up text',
+  '截图 OCR 识别快捷键': 'Screenshot OCR Hotkey',
+  '需先在「下载中心 -> 可选功能」安装本地轻量 OCR 拓展包': 'Requires the local OCR add-on from Downloads -> Add-ons',
+  '左右鼠标键同时按下触发截图识别': 'Left + Right Click Chord for OCR',
+  '任意界面同时按下鼠标左键与右键，全屏变暗框选识别文字': 'Press left and right mouse buttons together to snip and OCR',
+  '弹窗展示与动画': 'Popup Display & Animation',
+  '调整划词翻译弹窗内单词、释义与例句的文字大小（11–20 px）': 'Adjust font size for words, definitions, and examples (11–20 px)',
+  '优先展示的翻译源': 'Preferred Translation Source',
+  '多来源结果中优先展示并默认选中该来源；选择「在线翻译优先」需开启在线翻译回退': 'Prioritize and default-select this source when multiple results exist',
+  '开启动画效果': 'Enable Animations',
+  '控制弹窗玻璃绽放、内容渐显与界面过渡；关闭后全部即时呈现': 'Toggle bloom and transition animations; turn off for instant display',
+  '隐私与外观': 'Privacy & Appearance',
+  '全局无痕模式（不计入历史）': 'Global Incognito (No History)',
+  '开启后所有查询均不写入历史记录': 'Do not save any lookup to history',
+  '界面语言': 'Interface Language',
+  '切换控制台与划词弹窗的显示语言': 'Switch display language for Console and Lookup Popup',
+  '界面主题': 'Theme',
+  '气泡与控制台的外观色彩': 'Color theme for popup and console',
+  'Windows 11 毛玻璃透明质感': 'Windows 11 Acrylic & Mica Glass',
+  '开启原生 Acrylic 桌面毛玻璃材质；关闭后切换为不透明纯色外观': 'Enable native Acrylic/Mica blur; disable for solid opaque background',
+  '在线翻译回退与自定义引擎': 'Online Translation & Custom Engines',
+  '长句或本地词典未命中时启用在线翻译': 'Online Fallback for Sentences / Misses',
+  '优先使用上方已下载的离线词典，长句自动走在线翻译': 'Use offline dicts first; fall back to online engine for sentences',
+  '在线翻译引擎': 'Online Engine',
+  '发音读音源（全球多源容灾 + 弹窗内热切换）': 'TTS Voice Provider (Multi-source Failover)',
+  '主源不可用时自动无缝切换至备用源或系统离线语音': 'Automatically falls back to backup voices if primary is unavailable',
+  '试听': 'Preview',
+  '模型名称 (OpenAI 兼容)': 'Model Name (OpenAI-compatible)',
+  '应用黑名单': 'App Blacklist',
+  '英文逗号分隔进程名，在这些应用内自动静默': 'Comma-separated process names where WinkUp stays silent',
+  '关于与软件更新': 'About & Updates',
+  '启动时自动静默检查更新，更新源：update.winkup.funcdle.win': 'Silent check on startup · Source: update.winkup.funcdle.win',
+  '检查更新': 'Check Updates',
+  '恢复默认': 'Reset Default',
+  '保存并应用': 'Save & Apply',
+  '颜色与透明度': 'Colors & Opacity',
+  '主文字颜色': 'Primary Text Color',
+  '次级/音标文字颜色': 'Secondary / Phonetic Color',
+  '强调色 / 词性标签色': 'Accent / POS Tag Color',
+  '背景叠色': 'Background Tint',
+  '字体、尺寸与排版': 'Fonts, Size & Layout',
+  '英文字体': 'English Font',
+  '中文字体': 'Chinese Font',
+  '排版方式': 'Layout Density',
+  '弹窗展示内容开关': 'Visible Popup Sections',
+  '实时预览窗口': 'Live Preview',
+  '关闭控制台': 'Close Console',
+  '请选择静默隐藏到系统托盘继续守护全局划词，还是完全退出 WinkUp？': 'Minimize to system tray to keep global lookup active, or exit WinkUp?',
+  '完全退出': 'Exit App',
+  '确认删除': 'Confirm Delete',
+  '确定删除': 'Delete',
+  '关闭': 'Close',
+  '一键下载并安装': 'Download & Install',
+  '下载安装': 'Download',
+  '卸载': 'Uninstall',
+  '立即截图识别': 'Test OCR Now',
+  '在线查询': 'Online',
+  '复制译文': 'Copy',
+  '触发方式（点击分页分别配置）': 'Trigger Methods (Select Tab)',
+  '长按划词': 'Hold Click',
+  '快捷键': 'Hotkey',
+  '鼠标中键': 'Middle Click',
+  '截图 OCR': 'Screenshot OCR',
+  '设为默认': 'Set Default',
+  '当前默认': 'Default',
+  '有未保存更改': 'Unsaved changes',
+  '截图 OCR 识别提供商': 'Screenshot OCR Provider',
+  'OCR API Key（选填）': 'OCR API Key (Optional)',
+  '请求在线查询': 'Query Online'
+};
+
+const EN_PLACEHOLDERS = {
+  '搜索生词、释义或备注...': 'Search words, definitions, or notes...',
+  '新建文件夹...': 'New folder...',
+  '搜索全部历史记录...': 'Search all history...'
+};
+
+function translateDomTree() {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    const parent = node.parentElement;
+    if (!parent || parent.tagName === 'SCRIPT' || parent.tagName === 'STYLE') continue;
+    const raw = node.nodeValue;
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (node._zhOrig === undefined) {
+      if (EN_DICT[trimmed]) node._zhOrig = raw;
+    }
+    if (node._zhOrig !== undefined) {
+      const origTrim = node._zhOrig.trim();
+      if (consoleUiLang === 'en' && EN_DICT[origTrim]) {
+        node.nodeValue = node._zhOrig.replace(origTrim, EN_DICT[origTrim]);
+      } else {
+        node.nodeValue = node._zhOrig;
+      }
+    }
+  }
+  document.querySelectorAll('input[placeholder]').forEach(el => {
+    if (el.dataset.zhPh === undefined && EN_PLACEHOLDERS[el.placeholder]) {
+      el.dataset.zhPh = el.placeholder;
+    }
+    if (el.dataset.zhPh) {
+      el.placeholder = consoleUiLang === 'en' ? (EN_PLACEHOLDERS[el.dataset.zhPh] || el.dataset.zhPh) : el.dataset.zhPh;
+    }
+  });
+}
+
+function applyConsoleLang(lang) {
+  consoleUiLang = (lang === 'en') ? 'en' : 'zh';
+  document.documentElement.lang = consoleUiLang === 'en' ? 'en' : 'zh-CN';
+  const toggleBtn = document.getElementById('uiLangToggleBtn');
+  if (toggleBtn) toggleBtn.textContent = consoleUiLang === 'en' ? '中' : 'EN';
+
+  syncEnterPrompt();
+  if (state.catalog && state.catalog.length) renderDicts();
+  if (state.vocab) renderVocab();
+  if (histPaging && histPaging.items) renderHistory();
+  translateDomTree();
+}
+
+// Keep dynamically rendered buttons/lists translated automatically in English mode
+const _i18nObs = new MutationObserver(() => {
+  if (consoleUiLang === 'en') translateDomTree();
+});
+_i18nObs.observe(document.body, { childList: true, subtree: true });
+
+document.getElementById('uiLangToggleBtn').onclick = () => {
+  const next = consoleUiLang === 'en' ? 'zh' : 'en';
+  if (state.config) state.config.ui_lang = next;
+  const sel = document.getElementById('cfg_ui_lang');
+  if (sel) sel.value = next;
+  applyConsoleLang(next);
+  post({ action: 'set_ui_lang', ui_lang: next });
 };
 
 (() => {
@@ -2526,6 +3032,12 @@ if (window.chrome && window.chrome.webview) {
       document.getElementById('closeModal').style.display = 'flex';
     } else if (msg.type === 'state') {
       state = msg;
+      if (msg.app_version) {
+        const sv = document.getElementById('sidebarVerText');
+        const stv = document.getElementById('settingsVerText');
+        if (sv) sv.textContent = 'v' + msg.app_version;
+        if (stv) stv.textContent = 'v' + msg.app_version;
+      }
       renderDicts();
       renderVocab();
       if (!histPaging.filter) {
@@ -2560,6 +3072,25 @@ if (window.chrome && window.chrome.webview) {
         renderDicts();
       }
       if (msg.done) showToast(msg.ok ? '词典安装完成' : msg.status);
+    } else if (msg.type === 'update_result') {
+      if (msg.ok && msg.has_update) {
+        latestUpdateInfo = msg;
+        const badge = document.getElementById('updateBadge');
+        if (badge) { badge.style.display = 'inline-block'; badge.textContent = 'v' + msg.latest_version; }
+      }
+      if (!msg.silent) {
+        openUpdateModal(msg);
+      }
+    } else if (msg.type === 'update_progress') {
+      document.getElementById('updateProgWrap').style.display = 'block';
+      document.getElementById('updateProgText').textContent = msg.ok ? msg.stage : (msg.error || msg.stage || '下载中…');
+      document.getElementById('updateProgFill').style.width = (msg.progress || 0) + '%';
+      if (msg.done && !msg.ok) {
+        const btn = document.getElementById('updateInstallBtn');
+        btn.disabled = false;
+        btn.textContent = '重试下载';
+        showToast(msg.error || '更新下载失败');
+      }
     } else if (msg.type === 'toast') {
       showToast(msg.message);
     }

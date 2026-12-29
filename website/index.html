@@ -1292,8 +1292,14 @@
         <div class="nav-indicator" id="navIndicator"></div>
       </div>
 
-      <div class="nav-right">
-        <button class="btn btn-secondary btn-sm" id="langToggle" type="button">EN / 中</button>
+      <div class="nav-right" style="display:flex;align-items:center;gap:8px;">
+        <a class="btn btn-secondary btn-sm" href="https://funcdle.win" style="min-width:auto;padding:0 12px;text-decoration:none;gap:5px;">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M10.5 3.5L6 8l4.5 4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span data-i18n="navHome">回到主站</span>
+        </a>
+        <button class="btn btn-secondary btn-sm" id="langToggle" type="button" style="min-width:auto;padding:0 12px;">EN / 中</button>
       </div>
     </div>
   </header>
@@ -1324,7 +1330,7 @@
         </div>
 
         <div class="hero-specs">
-          <div class="spec-chip"><strong>v1.2.0</strong></div>
+          <div class="spec-chip"><strong>v1.3.1</strong></div>
           <div class="spec-chip">Windows 10 / 11 x64</div>
           <div class="spec-chip">1.44 MB Setup</div>
           <div class="spec-chip">~30 MB RAM</div>
@@ -1654,9 +1660,9 @@
       <div class="dl-left">
         <h2 data-i18n="dlHeading">下载 WinkUp</h2>
         <div class="dl-meta">
-          <span data-i18n="dlVer">v1.2.0</span>
+          <span data-i18n="dlVer">v1.3.1</span>
           <span>Windows 10 / 11 x64</span>
-          <span data-i18n="dlSize">WinkUp_Setup.exe · 1.44 MB</span>
+          <span data-i18n="dlSize">WinkUp_Setup.exe · 1.46 MB</span>
           <span data-i18n="dlLic">MIT License</span>
         </div>
       </div>
@@ -1679,7 +1685,7 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <span data-i18n="footerText">WinkUp v1.2.0 - Look up for Windows</span>
+      <span data-i18n="footerText">WinkUp v1.3.1 - Look up for Windows</span>
       <button class="footer-lang" id="footerLangLink" type="button" data-i18n="footerLang">Switch to English</button>
     </div>
   </footer>
@@ -1707,6 +1713,7 @@
         navDict: "词典导入",
         navShots: "界面预览",
         navDownload: "下载",
+        navHome: "回到主站",
         heroDesc: "Windows 全局划词翻译与截图 OCR 工具，<strong>轻量化，低内存占用</strong>（常驻约 <strong>30 MB</strong>）。支持本地离线截图识别、8 语种 77 万+ 离线词典与中译英双向翻译、隐私联网二次确认、弹窗个性化实时预览及 9 组自然语音路由。",
         btnDownload: "下载 Windows 安装包",
         btnGithub: "GitHub 仓库",
@@ -1752,13 +1759,13 @@
         cap2: "下载中心：可选功能与多语种词典",
         cap3: "触发、隐私、个性化实时预览设置",
         dlHeading: "下载 WinkUp",
-        dlVer: "v1.2.0",
+        dlVer: "v1.3.1",
         dlSize: "WinkUp_Setup.exe · 1.44 MB",
         dlLic: "MIT License",
-        footerText: "WinkUp v1.2.0 - Look up for Windows",
+        footerText: "WinkUp v1.3.1 - Look up for Windows",
         footerLang: "Switch to English",
         btnClose: "关闭",
-        toastDownload: "正在开始下载 WinkUp_Setup.exe (v1.2.0)…",
+        toastDownload: "正在开始下载 WinkUp_Setup.exe (v1.3.1)…",
         toastGithub: "正在打开 GitHub 仓库…"
       },
       en: {
@@ -1769,6 +1776,7 @@
         navDict: "Dictionary",
         navShots: "Preview",
         navDownload: "Download",
+        navHome: "Main Site",
         heroDesc: "Lightweight Windows global translator & offline screenshot OCR (~<strong>30 MB</strong> RAM). Local offline OCR, 8-language offline dicts & bidirectional ZH-EN translation, Privacy Mode confirmation, live personalization, and 9 natural TTS voices.",
         btnDownload: "Download Windows Installer",
         btnGithub: "GitHub Repository",
@@ -1814,13 +1822,13 @@
         cap2: "Download Center: Add-ons & Multi-Language Dicts",
         cap3: "Triggers, Privacy & Live Personalization",
         dlHeading: "Download WinkUp",
-        dlVer: "v1.2.0",
+        dlVer: "v1.3.1",
         dlSize: "WinkUp_Setup.exe · 1.44 MB",
         dlLic: "MIT License",
-        footerText: "WinkUp v1.2.0 - Look up for Windows",
+        footerText: "WinkUp v1.3.1 - Look up for Windows",
         footerLang: "切换为中文",
         btnClose: "Close",
-        toastDownload: "Starting download: WinkUp_Setup.exe (v1.2.0)...",
+        toastDownload: "Starting download: WinkUp_Setup.exe (v1.3.1)...",
         toastGithub: "Opening GitHub repository..."
       }
     };
@@ -1858,7 +1866,7 @@
     }
 
     const LINKS = {
-      download: "./WinkUp_Setup.exe",
+      download: "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
       github: "https://github.com/HD-819/WinkUp"
     };
 

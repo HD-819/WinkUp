@@ -75,7 +75,10 @@ bool Storage::init(const std::string& db_path) {
         CREATE INDEX IF NOT EXISTS idx_vocab_created ON vocabulary(created_at DESC);
     )SQL";
 
-    bool ok = exec_sql(schema);
+    bool ok = exec_sql(schema) && exec_sql(
+        // Migrate dictionary paths from the legacy ForceLook data directory (if renamed to WinkUp)
+        "UPDATE installed_dicts SET file_path = REPLACE(file_path, '\\ForceLook\\', '\\WinkUp\\') "
+        "WHERE file_path LIKE '%\\ForceLook\\%';");
     if (ok) {
         // Migrate existing vocabulary tables that predate folder_id (ignore error if column already exists)
         exec_sql("ALTER TABLE vocabulary ADD COLUMN folder_id INTEGER NOT NULL DEFAULT 0;");
@@ -133,12 +136,15 @@ AppConfig Storage::load_config() {
                     cfg.silent_on_close = j.value("silent_on_close", cfg.silent_on_close);
                     cfg.onboarding_done = j.value("onboarding_done", cfg.onboarding_done);
                     cfg.region = j.value("region", cfg.region);
+                    cfg.ui_lang = j.value("ui_lang", cfg.ui_lang);
                     cfg.tts_source = j.value("tts_source", cfg.tts_source);
                     cfg.privacy_mode = j.value("privacy_mode", cfg.privacy_mode);
                     cfg.enter_to_translate = j.value("enter_to_translate", cfg.enter_to_translate);
                     cfg.ocr_hotkey_enabled = j.value("ocr_hotkey_enabled", cfg.ocr_hotkey_enabled);
                     cfg.ocr_hotkey = j.value("ocr_hotkey", cfg.ocr_hotkey);
                     cfg.ocr_chord_enabled = j.value("ocr_chord_enabled", cfg.ocr_chord_enabled);
+                    cfg.ocr_provider = j.value("ocr_provider", cfg.ocr_provider);
+                    cfg.ocr_api_key = j.value("ocr_api_key", cfg.ocr_api_key);
                     cfg.popup_style_json = j.value("popup_style_json", cfg.popup_style_json);
                     if (cfg.font_size < 11) cfg.font_size = 11;
                     if (cfg.font_size > 20) cfg.font_size = 20;
@@ -178,12 +184,15 @@ bool Storage::save_config(const AppConfig& cfg) {
         {"silent_on_close", cfg.silent_on_close},
         {"onboarding_done", cfg.onboarding_done},
         {"region", cfg.region},
+        {"ui_lang", cfg.ui_lang},
         {"tts_source", cfg.tts_source},
         {"privacy_mode", cfg.privacy_mode},
         {"enter_to_translate", cfg.enter_to_translate},
         {"ocr_hotkey_enabled", cfg.ocr_hotkey_enabled},
         {"ocr_hotkey", cfg.ocr_hotkey},
         {"ocr_chord_enabled", cfg.ocr_chord_enabled},
+        {"ocr_provider", cfg.ocr_provider},
+        {"ocr_api_key", cfg.ocr_api_key},
         {"popup_style_json", cfg.popup_style_json},
         {"online_fallback", cfg.online_fallback},
         {"online_engine", cfg.online_engine},

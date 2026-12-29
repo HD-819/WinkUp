@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include "../src/version.h"
 
 #pragma comment(linker,"\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 
@@ -175,7 +176,7 @@ static bool do_install(HWND hwnd) {
                 static_cast<DWORD>((val.size() + 1) * sizeof(wchar_t)));
         };
         set_str(L"DisplayName", L"WinkUp 全局划词翻译");
-        set_str(L"DisplayVersion", L"1.0.0");
+        set_str(L"DisplayVersion", WINKUP_VERSION_WSTR);
         set_str(L"Publisher", L"WinkUp");
         set_str(L"InstallLocation", install_dir);
         set_str(L"DisplayIcon", exe_path);

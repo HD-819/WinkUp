@@ -15,15 +15,25 @@ static fs::path addon_dir() {
     return utf::data_dir() / L"addons" / L"ocr";
 }
 
-static fs::path runner_script_path() {
+static fs::path script_path_for(const std::string& provider) {
+    if (provider == "rapidocr")  return addon_dir() / L"winkup_ocr_rapidocr.ps1";
+    if (provider == "ocrspace")  return addon_dir() / L"winkup_ocr_ocrspace.ps1";
+    if (provider == "vision_ai") return addon_dir() / L"winkup_ocr_vision.ps1";
     return addon_dir() / L"winkup_ocr.ps1";
 }
 
-bool is_installed() {
-    return fs::exists(runner_script_path());
+bool is_provider_installed(const std::string& provider) {
+    return fs::exists(script_path_for(provider));
 }
 
-bool install_pack(std::string& status_out) {
+bool is_installed() {
+    return is_provider_installed("winrt")
+        || is_provider_installed("rapidocr")
+        || is_provider_installed("ocrspace")
+        || is_provider_installed("vision_ai");
+}
+
+bool install_pack(std::string& status_out, const std::string& provider) {
     std::error_code ec;
     fs::create_directories(addon_dir(), ec);
     if (ec) {
@@ -31,7 +41,222 @@ bool install_pack(std::string& status_out) {
         return false;
     }
 
-    // Local Windows 10/11 WinRT Neural OCR bridge v2 (100% offline, zero cloud upload)
+    if (provider == "rapidocr") {
+        // Download lightweight C++ RapidOcrOnnx + PP-OCRv4 Mobile ONNX models (~24 MB total, 100% offline, no Python)
+        fs::path rapid_dir = addon_dir() / L"rapidocr";
+        fs::path models_dir = rapid_dir / L"models";
+        fs::create_directories(models_dir, ec);
+        fs::path installer_ps = addon_dir() / L"install_rapidocr.ps1";
+        const char* dl_ps = R"PS(
+param([Parameter(Mandatory=$true)][string]$BaseDir)
+$ErrorActionPreference = 'Stop'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$binDir = Join-Path $BaseDir "bin"
+$modDir = Join-Path $BaseDir "models"
+New-Item -ItemType Directory -Force -Path $binDir, $modDir | Out-Null
+
+$arch = Join-Path $BaseDir "windows-bin.7z"
+Invoke-WebRequest -Uri "https://github.com/RapidAI/RapidOcrOnnx/releases/download/1.2.2/windows-bin.7z" -OutFile $arch -UseBasicParsing -TimeoutSec 120
+tar -xf $arch -C $binDir
+Remove-Item -Force $arch -ErrorAction SilentlyContinue
+
+$files = @(
+    @{ u="https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx";      p=(Join-Path $modDir "ch_PP-OCRv4_det_infer.onnx") },
+    @{ u="https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx";      p=(Join-Path $modDir "ch_PP-OCRv4_rec_infer.onnx") },
+    @{ u="https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv1/ch_ppocr_mobile_v2.0_cls_infer.onnx"; p=(Join-Path $modDir "ch_ppocr_mobile_v2.0_cls_infer.onnx") },
+    @{ u="https://raw.githubusercontent.com/RapidAI/RapidOcrOnnx/main/models/ppocr_keys_v1.txt";       p=(Join-Path $modDir "ppocr_keys_v1.txt") }
+)
+foreach ($f in $files) {
+    if (-not (Test-Path $f.p)) {
+        Invoke-WebRequest -Uri $f.u -OutFile $f.p -UseBasicParsing -TimeoutSec 120
+    }
+}
+$exe = Get-ChildItem -Path $binDir -Filter "RapidOcrOnnx.exe" -Recurse | Where-Object { $_.FullName -match 'x64' -and $_.FullName -notmatch 'CUDA' } | Select-Object -First 1
+if (-not $exe) { $exe = Get-ChildItem -Path $binDir -Filter "RapidOcrOnnx.exe" -Recurse | Select-Object -First 1 }
+if (-not $exe) { throw "RapidOcrOnnx.exe not found after extraction" }
+[IO.File]::WriteAllText((Join-Path $BaseDir "exe_path.txt"), $exe.FullName, [Text.UTF8Encoding]::new($false))
+)PS";
+        {
+            std::ofstream fout(installer_ps, std::ios::binary);
+            if (!fout.is_open()) { status_out = "无法写入 RapidOCR 安装脚本"; return false; }
+            fout << dl_ps;
+        }
+
+        std::wstring cmd = L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""
+            + installer_ps.wstring() + L"\" -BaseDir \"" + rapid_dir.wstring() + L"\"";
+        STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        DWORD exit_code = 1;
+        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            WaitForSingleObject(pi.hProcess, 180000);
+            GetExitCodeProcess(pi.hProcess, &exit_code);
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+        }
+        fs::remove(installer_ps, ec);
+        if (exit_code != 0 || !fs::exists(rapid_dir / L"exe_path.txt")) {
+            status_out = "下载或解压 RapidOCR 模型失败，请检查网络连接（GitHub / HuggingFace）";
+            return false;
+        }
+
+        const char* run_ps = R"PS(
+# WINKUP_OCR_RAPIDOCR_V1
+param([Parameter(Mandatory=$true)][string]$ImagePath)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+$baseDir = Join-Path $PSScriptRoot "rapidocr"
+$exePath = (Get-Content -Raw (Join-Path $baseDir "exe_path.txt")).Trim()
+$modDir  = Join-Path $baseDir "models"
+$threads = [Math]::Min(4, [Environment]::ProcessorCount)
+
+$prevEnc = [Console]::OutputEncoding
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $exePath
+$psi.WorkingDirectory = (Split-Path -Parent $exePath)
+$psi.Arguments = "--models `"$modDir`" --det ch_PP-OCRv4_det_infer.onnx --cls ch_ppocr_mobile_v2.0_cls_infer.onnx --rec ch_PP-OCRv4_rec_infer.onnx --keys ppocr_keys_v1.txt --image `"$ImagePath`" --numThread $threads --padding 40 --maxSideLen 1280 --boxScoreThresh 0.5 --boxThresh 0.3 --unClipRatio 1.6 --doAngle 1 --mostAngle 1 --GPU -1"
+$psi.UseShellExecute = $false
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+$psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+$psi.CreateNoWindow = $true
+
+$proc = [System.Diagnostics.Process]::Start($psi)
+$rawOut = $proc.StandardOutput.ReadToEnd()
+$proc.WaitForExit(20000) | Out-Null
+
+# Extract recognized lines between =====End detect===== and FullDetectTime
+$lines = $rawOut -split "`r?`n"
+$capture = $false
+$result = @()
+foreach ($ln in $lines) {
+    if ($ln -match '^=====End detect=====') { $capture = $true; continue }
+    if ($capture) {
+        if ($ln -match '^FullDetectTime\(' -or $ln -match '^-----') { break }
+        $t = $ln.Trim()
+        if ($t) { $result += $t }
+    }
+}
+[Console]::Out.Write(($result -join "`n").Trim())
+)PS";
+        std::ofstream out(script_path_for("rapidocr"), std::ios::binary);
+        if (!out.is_open()) { status_out = "写入 RapidOCR 启动脚本失败"; return false; }
+        out << run_ps;
+        out.close();
+        status_out = "已安装（RapidOCR PP-OCRv4 免费本地轻量神经模型）";
+        return true;
+    }
+
+    if (provider == "ocrspace") {
+        const char* ps_code = R"PS(
+# WINKUP_OCR_OCRSPACE_V1
+param(
+    [Parameter(Mandatory=$true)][string]$ImagePath,
+    [string]$ApiKey = ""
+)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Drawing
+
+$pngPath = [System.IO.Path]::ChangeExtension($ImagePath, ".ocrspace.png")
+$src = [System.Drawing.Bitmap]::FromFile($ImagePath)
+try {
+    $src.Save($pngPath, [System.Drawing.Imaging.ImageFormat]::Png)
+} finally {
+    $src.Dispose()
+}
+
+try {
+    $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($pngPath))
+    $key = if ($ApiKey) { $ApiKey } else { "helloworld" }
+    $body = @{
+        apikey      = $key
+        language    = "chs"
+        OCREngine   = "2"
+        scale       = "true"
+        base64Image = "data:image/png;base64,$b64"
+    }
+    $res = Invoke-RestMethod -Uri "https://api.ocr.space/parse/image" -Method Post -Body $body -TimeoutSec 15
+    if ($res.IsErroredOnProcessing) {
+        throw ("OCRSPACE_ERR: " + ($res.ErrorMessage -join "; "))
+    }
+    $txt = ""
+    if ($res.ParsedResults -and $res.ParsedResults.Count -gt 0) {
+        $txt = ($res.ParsedResults | ForEach-Object { $_.ParsedText }) -join "`n"
+    }
+    [Console]::Out.Write($txt.Trim())
+} finally {
+    if (Test-Path $pngPath) { Remove-Item -Force $pngPath -ErrorAction SilentlyContinue }
+}
+)PS";
+        std::ofstream out(script_path_for("ocrspace"), std::ios::binary);
+        if (!out.is_open()) { status_out = "写入 OCR.space 拓展包失败"; return false; }
+        out << ps_code;
+        out.close();
+        status_out = "已安装（OCR.space 多语种云端高精度 OCR）";
+        return true;
+    }
+
+    if (provider == "vision_ai") {
+        const char* ps_code = R"PS(
+# WINKUP_OCR_VISION_V1
+param(
+    [Parameter(Mandatory=$true)][string]$ImagePath,
+    [string]$Endpoint = "",
+    [string]$ApiKey = "",
+    [string]$Model = ""
+)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Drawing
+
+if (-not $ApiKey) { throw "NO_VISION_API_KEY" }
+$ep = if ($Endpoint) { $Endpoint } else { "https://api.openai.com/v1/chat/completions" }
+$mdl = if ($Model) { $Model } else { "gpt-4o-mini" }
+
+$pngPath = [System.IO.Path]::ChangeExtension($ImagePath, ".vision.png")
+$src = [System.Drawing.Bitmap]::FromFile($ImagePath)
+try {
+    $src.Save($pngPath, [System.Drawing.Imaging.ImageFormat]::Png)
+} finally {
+    $src.Dispose()
+}
+
+try {
+    $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($pngPath))
+    $payload = @{
+        model = $mdl
+        temperature = 0
+        messages = @(
+            @{
+                role = "user"
+                content = @(
+                    @{ type = "text"; text = "Extract all text from this image verbatim. Preserve natural line breaks and spacing. Output ONLY the extracted text with no commentary." },
+                    @{ type = "image_url"; image_url = @{ url = "data:image/png;base64,$b64" } }
+                )
+            }
+        )
+    } | ConvertTo-Json -Depth 6
+    $headers = @{
+        "Authorization" = "Bearer $ApiKey"
+        "Content-Type"  = "application/json"
+    }
+    $res = Invoke-RestMethod -Uri $ep -Method Post -Headers $headers -Body ([Text.Encoding]::UTF8.GetBytes($payload)) -TimeoutSec 20
+    $txt = $res.choices[0].message.content
+    [Console]::Out.Write(($txt + "").Trim())
+} finally {
+    if (Test-Path $pngPath) { Remove-Item -Force $pngPath -ErrorAction SilentlyContinue }
+}
+)PS";
+        std::ofstream out(script_path_for("vision_ai"), std::ios::binary);
+        if (!out.is_open()) { status_out = "写入 AI 视觉 OCR 拓展包失败"; return false; }
+        out << ps_code;
+        out.close();
+        status_out = "已安装（AI 多模态视觉 OCR 引擎）";
+        return true;
+    }
+
+    // Default: Local Windows 10/11 WinRT Neural OCR bridge v2 (100% offline, zero cloud upload)
     // Features: auto dark-mode invert, 2.5x-3x HighQualityBicubic upscale, 28px white padding,
     // explicit zh-Hans + en bilingual recognition & CJK space cleanup.
     const char* ps_code = R"PS(
@@ -177,7 +402,7 @@ try {
 }
 )PS";
 
-    std::ofstream out(runner_script_path(), std::ios::binary);
+    std::ofstream out(script_path_for("winrt"), std::ios::binary);
     if (!out.is_open()) {
         status_out = "写入 OCR 拓展包失败";
         return false;
@@ -189,10 +414,13 @@ try {
     return true;
 }
 
-bool uninstall_pack() {
+bool uninstall_pack(const std::string& provider) {
     std::error_code ec;
-    fs::remove_all(addon_dir(), ec);
-    return !fs::exists(runner_script_path());
+    fs::remove(script_path_for(provider), ec);
+    if (provider == "rapidocr") {
+        fs::remove_all(addon_dir() / L"rapidocr", ec);
+    }
+    return !fs::exists(script_path_for(provider));
 }
 
 static bool save_crop_bmp24(HBITMAP src_bmp, int x, int y, int w, int h, const std::wstring& out_path) {
@@ -242,19 +470,38 @@ static bool save_crop_bmp24(HBITMAP src_bmp, int x, int y, int w, int h, const s
     return ok;
 }
 
-static std::string run_local_ocr_on_file(const std::wstring& img_path, std::string& err_out) {
-    if (!is_installed()) {
-        err_out = "尚未安装「本地轻量 OCR 拓展包」，请前往下载中心 -> 可选功能一键安装";
-        return {};
+static std::string run_ocr_on_file(const std::wstring& img_path, const AppConfig& cfg, std::string& err_out) {
+    std::string prov = cfg.ocr_provider.empty() ? "winrt" : cfg.ocr_provider;
+    auto is_local_prov = [](const std::string& p) { return p == "winrt" || p == "rapidocr"; };
+    // In Privacy Mode, never send screenshots to cloud OCR providers; fall back to local engines
+    if (cfg.privacy_mode && !is_local_prov(prov)) {
+        if (is_provider_installed("rapidocr")) prov = "rapidocr";
+        else if (is_provider_installed("winrt")) prov = "winrt";
+        else {
+            err_out = "隐私模式已开启，已阻止向云端 OCR 上传截图；请安装本地 Windows 或 RapidOCR 拓展包";
+            return {};
+        }
     }
-    // Auto-upgrade legacy v1 OCR script silently when detected
-    {
-        std::ifstream chk(runner_script_path(), std::ios::binary);
+    if (!is_provider_installed(prov)) {
+        // Fall back to any installed provider
+        if (is_provider_installed("rapidocr")) prov = "rapidocr";
+        else if (is_provider_installed("winrt")) prov = "winrt";
+        else if (!cfg.privacy_mode && is_provider_installed("ocrspace")) prov = "ocrspace";
+        else if (!cfg.privacy_mode && is_provider_installed("vision_ai")) prov = "vision_ai";
+        else {
+            err_out = "尚未安装截图 OCR 拓展包，请前往下载中心 -> 可选功能一键安装";
+            return {};
+        }
+    }
+
+    if (prov == "winrt") {
+        // Auto-upgrade legacy v1 OCR script silently when detected
+        std::ifstream chk(script_path_for("winrt"), std::ios::binary);
         std::string head(64, '\0');
         chk.read(head.data(), 64);
         if (head.find("WINKUP_OCR_V2") == std::string::npos) {
             std::string dummy;
-            install_pack(dummy);
+            install_pack(dummy, "winrt");
         }
     }
 
@@ -269,7 +516,15 @@ static std::string run_local_ocr_on_file(const std::wstring& img_path, std::stri
     SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
 
     std::wstring cmd = L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""
-        + runner_script_path().wstring() + L"\" -ImagePath \"" + img_path + L"\"";
+        + script_path_for(prov).wstring() + L"\" -ImagePath \"" + img_path + L"\"";
+    if (prov == "ocrspace" && !cfg.ocr_api_key.empty()) {
+        cmd += L" -ApiKey \"" + utf::to_wide(cfg.ocr_api_key) + L"\"";
+    } else if (prov == "vision_ai") {
+        std::string key = !cfg.ocr_api_key.empty() ? cfg.ocr_api_key : cfg.api_key;
+        if (!cfg.api_endpoint.empty()) cmd += L" -Endpoint \"" + utf::to_wide(cfg.api_endpoint) + L"\"";
+        if (!key.empty())              cmd += L" -ApiKey \"" + utf::to_wide(key) + L"\"";
+        if (!cfg.api_model.empty())    cmd += L" -Model \"" + utf::to_wide(cfg.api_model) + L"\"";
+    }
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -282,7 +537,7 @@ static std::string run_local_ocr_on_file(const std::wstring& img_path, std::stri
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
         CloseHandle(hRead);
         CloseHandle(hWrite);
-        err_out = "启动本地 OCR 引擎失败";
+        err_out = "启动 OCR 引擎失败";
         return {};
     }
     CloseHandle(hWrite);
@@ -293,7 +548,7 @@ static std::string run_local_ocr_on_file(const std::wstring& img_path, std::stri
     while (ReadFile(hRead, buf, sizeof(buf), &bytes, nullptr) && bytes > 0) {
         output.append(buf, bytes);
     }
-    WaitForSingleObject(pi.hProcess, 15000);
+    WaitForSingleObject(pi.hProcess, 22000);
     DWORD code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
@@ -304,8 +559,10 @@ static std::string run_local_ocr_on_file(const std::wstring& img_path, std::stri
     if (code != 0) {
         if (trimmed.find("NO_OCR_LANG") != std::string::npos) {
             err_out = "系统未安装 OCR 语言包，请在 Windows 语言设置中添加英文/中文包";
+        } else if (trimmed.find("NO_VISION_API_KEY") != std::string::npos) {
+            err_out = "AI 视觉 OCR 需要配置 API Key（请在设置中填写 API Key 或切换为本地/OCR.space 引擎）";
         } else {
-            err_out = "本地 OCR 识别失败";
+            err_out = "OCR 识别失败，请尝试切换其他 OCR 提供商";
         }
         return {};
     }
@@ -325,6 +582,7 @@ struct SnipState {
     bool dragging = false;
     POINT start_pt{0, 0};
     POINT cur_pt{0, 0};
+    AppConfig cfg;
     std::function<void(std::string, POINT, std::string)> callback;
     std::function<void(POINT)> on_start;
 };
@@ -472,6 +730,7 @@ static LRESULT CALLBACK snip_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 POINT anchor{g_snip->vx + (x1 + x2) / 2, g_snip->vy + y2};
                 auto cb = g_snip->callback;
                 auto start_cb = g_snip->on_start;
+                AppConfig cfg_copy = g_snip->cfg;
 
                 std::wstring crop_path;
                 bool saved = false;
@@ -487,9 +746,9 @@ static LRESULT CALLBACK snip_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
                 if (saved && cb) {
                     if (start_cb) start_cb(anchor);
-                    std::thread([crop_path, anchor, cb]() {
+                    std::thread([crop_path, anchor, cb, cfg_copy]() {
                         std::string err;
-                        std::string text = run_local_ocr_on_file(crop_path, err);
+                        std::string text = run_ocr_on_file(crop_path, cfg_copy, err);
                         std::error_code ec;
                         fs::remove(crop_path, ec);
                         cb(std::move(text), anchor, std::move(err));
@@ -515,6 +774,7 @@ static LRESULT CALLBACK snip_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 bool start_snip(HINSTANCE hInst,
+                const AppConfig& cfg,
                 std::function<void(std::string text, POINT anchor, std::string err)> on_result,
                 std::function<void(POINT anchor)> on_start) {
     if (g_snipping.exchange(true)) return false;
@@ -542,6 +802,7 @@ bool start_snip(HINSTANCE hInst,
     g_snip->vx = vx; g_snip->vy = vy; g_snip->vw = vw; g_snip->vh = vh;
     g_snip->screen_bmp = bmp;
     g_snip->dim_bmp = build_dimmed_copy(bmp, vw, vh);
+    g_snip->cfg = cfg;
     g_snip->callback = std::move(on_result);
     g_snip->on_start = std::move(on_start);
 

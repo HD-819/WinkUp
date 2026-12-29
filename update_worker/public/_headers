@@ -1,0 +1,9 @@
+/latest.json
+  Content-Type: application/json; charset=utf-8
+  Cache-Control: no-cache, max-age=60
+  Access-Control-Allow-Origin: *
+
+/WinkUp_Setup.exe
+  Content-Type: application/octet-stream
+  Content-Disposition: attachment; filename="WinkUp_Setup.exe"
+  Cache-Control: public, max-age=300

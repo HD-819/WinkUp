@@ -21,16 +21,19 @@ struct AppConfig {
     bool silent_on_close = true;     // Keep running in tray after console closes
     bool onboarding_done = false;    // First-run region/provider wizard completed
     std::string region = "cn";       // "cn", "us", "eu", "other"
+    std::string ui_lang = "zh";      // "zh", "en"
     std::string tts_source = "auto"; // "auto", "youdao_us", "youdao_uk", "baidu", "google", "system"
 
     // Privacy & Input behavior
     bool privacy_mode = false;       // Incognito + ask user before sending unmatched query online
     bool enter_to_translate = true;  // true: Enter=translate & Ctrl+Enter=newline; false: reverse
 
-    // Screenshot OCR triggers
+    // Screenshot OCR triggers & provider
     bool ocr_hotkey_enabled = true;
     std::string ocr_hotkey = "alt_s"; // "alt_s", "ctrl_shift_s", "f2"
     bool ocr_chord_enabled = true;    // Left + Right mouse button simultaneously
+    std::string ocr_provider = "winrt"; // "winrt", "ocrspace", "vision_ai"
+    std::string ocr_api_key;            // Optional custom OCR key (fallback to free/AI key)
 
     // Personalization JSON (colors, fonts, layout, size, opacity, visible sections)
     std::string popup_style_json;
