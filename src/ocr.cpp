@@ -326,6 +326,7 @@ struct SnipState {
     POINT start_pt{0, 0};
     POINT cur_pt{0, 0};
     std::function<void(std::string, POINT, std::string)> callback;
+    std::function<void(POINT)> on_start;
 };
 
 static std::atomic<bool> g_snipping{false};
@@ -470,6 +471,7 @@ static LRESULT CALLBACK snip_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 int rh = y2 - y1;
                 POINT anchor{g_snip->vx + (x1 + x2) / 2, g_snip->vy + y2};
                 auto cb = g_snip->callback;
+                auto start_cb = g_snip->on_start;
 
                 std::wstring crop_path;
                 bool saved = false;
@@ -484,6 +486,7 @@ static LRESULT CALLBACK snip_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 cleanup_snip();
 
                 if (saved && cb) {
+                    if (start_cb) start_cb(anchor);
                     std::thread([crop_path, anchor, cb]() {
                         std::string err;
                         std::string text = run_local_ocr_on_file(crop_path, err);
@@ -512,7 +515,8 @@ static LRESULT CALLBACK snip_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 bool start_snip(HINSTANCE hInst,
-                std::function<void(std::string text, POINT anchor, std::string err)> on_result) {
+                std::function<void(std::string text, POINT anchor, std::string err)> on_result,
+                std::function<void(POINT anchor)> on_start) {
     if (g_snipping.exchange(true)) return false;
 
     int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
@@ -539,6 +543,7 @@ bool start_snip(HINSTANCE hInst,
     g_snip->screen_bmp = bmp;
     g_snip->dim_bmp = build_dimmed_copy(bmp, vw, vh);
     g_snip->callback = std::move(on_result);
+    g_snip->on_start = std::move(on_start);
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);

@@ -476,7 +476,7 @@ void WebViewWindow::start_vsync_bloom() {
     animating_.store(true);
     HWND h = hwnd_;
 
-    // Pre-size WebView2 bounds ONCE to final target size so zero GPU swapchain realloc occurs mid-bloom
+    // Pre-size WebView2 bounds once to the final target size to avoid mid-animation swapchain reallocation
     if (controller_) {
         RECT final_rc{0, 0, anim_target_w_, anim_target_h_};
         controller_->put_Bounds(final_rc);
@@ -520,8 +520,8 @@ void WebViewWindow::show_popup_near(POINT pt, int logical_w, int logical_h, bool
     int space_above = pt.y - wa.top - pad - gap;
     int space_below = wa.bottom - pt.y - pad - gap - static_cast<int>(6 * s);
 
-    // Pre-decide and LOCK which side of the cursor to open on BEFORE showing,
-    // using the full max popup height (~460 logical px) so it NEVER flips sides mid-animation!
+    // Pre-decide and lock which side of the cursor to open on before showing,
+    // using the full max popup height (~460 logical px) to avoid flipping sides mid-animation.
     int comfortable_h = static_cast<int>(460 * s);
     open_above_ = (space_above >= comfortable_h) ? true : (space_above >= space_below);
 
@@ -542,8 +542,8 @@ void WebViewWindow::show_popup_near(POINT pt, int logical_w, int logical_h, bool
         return;
     }
 
-    // Defer showing by ~1 frame until resize_popup delivers the exact measured height,
-    // so the cursor-to-card bloom plays ONCE to the exact final side & size with zero jump!
+    // Defer showing by ~1 frame until resize_popup delivers the measured height,
+    // so the cursor-to-card bloom plays once to the final side and size.
     int seed_w = static_cast<int>(28 * s);
     int seed_h = static_cast<int>(20 * s);
     int seed_x = pt.x - seed_w / 2;
@@ -572,7 +572,7 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
     int pad = static_cast<int>(12 * s);
     int gap = static_cast<int>(18 * s);
 
-    // Stay strictly on the pre-locked side (open_above_) so the popup NEVER flips across the cursor
+    // Stay on the pre-locked side (open_above_) so the popup does not flip across the cursor
     int max_total_h = (wa.bottom - wa.top) - pad * 2;
     if (h > max_total_h) h = max_total_h;
 
@@ -604,7 +604,7 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
         awaiting_bloom_ = false;
         KillTimer(hwnd_, 98);
         stop_vsync_bloom();
-        // Expand ONCE directly from the exact cursor point to the pre-locked side & final size
+        // Expand from the cursor point to the pre-locked side and final size
         int seed_w = static_cast<int>(28 * s);
         int seed_h = static_cast<int>(20 * s);
         anim_start_w_ = seed_w;
@@ -626,7 +626,7 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
         reveal_sent_ = true;
         post_json("{\"type\":\"reveal\"}");
     } else if (animating_.load()) {
-        // Phase 2 update arrived mid-bloom: smoothly retarget without killing the animation!
+        // Phase 2 update arrived mid-bloom: retarget smoothly while keeping the animation running
         anim_target_x_ = x;
         anim_target_y_ = y;
         anim_target_w_ = w;

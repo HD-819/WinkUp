@@ -796,7 +796,7 @@ function renderEntry() {
   document.getElementById('ttsSwitchBtn').style.display = allowTts ? 'inline-flex' : 'none';
   updateTtsChip();
 
-  // Sentence / Paragraph mode: keep the ENTIRE translation unified below the hairline (never split!)
+  // Sentence / paragraph mode: keep the full translation unified below the hairline
   if (!currentData.is_word) {
     phoneticText.style.display = 'none';
     speakBtn.style.display = 'inline-flex';
@@ -966,8 +966,7 @@ function renderResult(data) {
   const card = document.getElementById('card');
   const prevKey = currentData ? ((currentData.query || '') + '|' + (currentData.is_word ? '1' : '0')) : '';
   const newKey = (data.query || '') + '|' + (data.is_word ? '1' : '0');
-  // Treat any follow-up message for the same query ("解析中…" -> local/online result)
-  // as an in-place update so .card NEVER gets stripped back to opacity: 0 (blank popup!).
+  // Treat follow-up messages for the same query as in-place updates so .card stays visible.
   const isUpdate = (prevKey !== '' && prevKey === newKey);
   if (!isUpdate) stopPronunciation();
 
@@ -991,7 +990,7 @@ function renderResult(data) {
   } else {
     card.classList.add('visible');
   }
-  // Lock the final layout width BEFORE rendering/measuring so content never re-wraps during reveal
+  // Set the final layout width before rendering and measuring to avoid re-wrapping during reveal
   card.style.width = desiredWidth() + 'px';
 
   const wordEl = document.getElementById('wordTitle');

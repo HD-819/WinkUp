@@ -21,7 +21,7 @@ static std::atomic<HWND> g_popup_hwnd{nullptr};
 static std::atomic<bool> g_popup_visible{false};
 static std::atomic<bool> g_popup_pinned{false};
 
-// Config atomics (lock-free read inside hook callbacks!)
+// Config atomics (lock-free read inside hook callbacks)
 static std::atomic<bool> g_trigger_hold{true};
 static std::atomic<bool> g_trigger_middle{false};
 static std::atomic<bool> g_trigger_hotkey{true};
@@ -64,7 +64,7 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                         PostMessageW(g_target_hwnd, WM_APP_DISMISS_POPUP, 0, 0);
                     }
                     g_lbutton_down = true;
-                    // Left + Right mouse buttons simultaneously -> Screenshot OCR trigger!
+                    // Left + Right mouse buttons simultaneously trigger screenshot OCR
                     if (g_ocr_chord_enabled.load() && g_rbutton_down) {
                         PostMessageW(g_target_hwnd, WM_APP_CANCEL_HOLD, 0, 0);
                         PostMessageW(g_target_hwnd, WM_APP_OCR_TRIGGER, 0, 0);

@@ -1466,8 +1466,8 @@ LookupResponse DictManager::lookup(const std::string& raw_query, const AppConfig
         if (resp.is_word) {
             resp.entries = query_local_dicts(resp.query);
         } else if (resp.query.size() <= 32 && resp.query.find(' ') != std::string::npos) {
-            // Scanned PDF OCR layers (e.g. Archive.org) often split single English words with stray spaces
-            // like "b l o w n" or "vet eran". If collapsing spaces hits a real local dictionary word, repair it!
+            // Scanned PDF OCR layers may split single English words with spaces
+            // (e.g. "b l o w n"). If collapsing spaces matches a local dictionary entry, use it.
             std::string collapsed;
             bool all_latin_or_space = true;
             for (unsigned char c : resp.query) {

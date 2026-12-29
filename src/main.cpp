@@ -230,7 +230,7 @@ static void send_console_full_state() {
     g_app.console_win.post_json(dump_json(payload));
 }
 
-static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool force_online = false);
+static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool force_online = false, bool reuse_open_popup = false);
 
 static void handle_popup_message(const std::string& raw) {
     try {
@@ -567,7 +567,8 @@ static void open_console_window() {
 }
 
 static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
-                                AppConfig cfg_copy, bool force_online, bool show_loading_first) {
+                                AppConfig cfg_copy, bool force_online, bool show_loading_first,
+                                bool reuse_open_popup = false) {
     if (cfg_copy.privacy_mode) cfg_copy.incognito_mode = true;
 
     if (show_loading_first) {
@@ -581,7 +582,8 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
             std::lock_guard<std::mutex> lk(g_app.pending_mu);
             g_app.pending_popup_json = dump_json(lj);
         }
-        PostMessageW(g_app.msg_hwnd, force_online ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
+        bool in_place = (force_online || reuse_open_popup) && g_app.popup_win.is_active();
+        PostMessageW(g_app.msg_hwnd, in_place ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
                      static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
     }
 
@@ -590,8 +592,8 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
     auto resp = g_app.dict_mgr->lookup(text, cfg_copy, !cfg_copy.incognito_mode, &pending_online);
     if (seq != g_app.lookup_seq.load()) return;
 
-    // Privacy Mode gate: if local dict missed and user hasn't explicitly confirmed online lookup yet,
-    // STOP here and ask the user before sending ANY text to external servers!
+    // Privacy mode gate: if local lookup misses and user has not confirmed online lookup,
+    // pause and prompt before sending text to external servers.
     if (!force_online && cfg_copy.privacy_mode && resp.entries.empty() && pending_online) {
         {
             std::lock_guard<std::mutex> lk(g_app.pending_mu);
@@ -633,12 +635,12 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
     }
 }
 
-static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool force_online) {
+static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool force_online, bool reuse_open_popup) {
     uint64_t seq = ++g_app.lookup_seq;
     AppConfig cfg_copy = g_app.config;
-    std::thread([raw_text, pt, seq, cfg_copy, force_online]() {
+    std::thread([raw_text, pt, seq, cfg_copy, force_online, reuse_open_popup]() {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        run_lookup_pipeline(raw_text, pt, seq, cfg_copy, force_online, true);
+        run_lookup_pipeline(raw_text, pt, seq, cfg_copy, force_online, true, reuse_open_popup);
         CoUninitialize();
     }).detach();
 }
@@ -652,19 +654,13 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false) {
 
     std::thread([pt, seq, cfg_copy, verify_stable]() {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        std::string text = utf::normalize_pdf_text(selection::capture_text(pt, true));
-        if (text.empty() || seq != g_app.lookup_seq.load()) {
-            CoUninitialize();
-            return;
-        }
+        POINT anchor = pt;
 
         if (verify_stable) {
-            // Forgiving settle loop: if the user's hand jitters or keeps adjusting the selection
-            // while holding LBUTTON, simply reset the anchor & 350ms timer instead of giving up!
-            constexpr int stable_ms = 350;
+            // Wait until LBUTTON is held steady for the dwell window before
+            // touching the clipboard, so single clicks do not trigger Ctrl+C.
+            const int stable_ms = (std::max)(350, cfg_copy.hold_duration_ms);
             constexpr int step_ms = 35;
-            POINT anchor = pt;
-            std::string base_text = text;
             int settled_ms = 0;
 
             while (settled_ms < stable_ms) {
@@ -684,22 +680,16 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false) {
                 }
                 settled_ms += step_ms;
             }
+        }
 
-            std::string text_after = utf::normalize_pdf_text(selection::capture_text(anchor, true));
-            if (seq != g_app.lookup_seq.load()) {
-                CoUninitialize();
-                return;
-            }
-            if (!text_after.empty()) {
-                // If user adjusted selection during jitter, use the latest settled selection!
-                base_text = text_after;
-            }
-            run_lookup_pipeline(base_text, anchor, seq, cfg_copy, false, true);
+        // Capture selection once lookup is confirmed to start
+        std::string text = utf::normalize_pdf_text(selection::capture_text(anchor, true));
+        if (text.empty() || seq != g_app.lookup_seq.load()) {
             CoUninitialize();
             return;
         }
 
-        run_lookup_pipeline(text, pt, seq, cfg_copy, false, true);
+        run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
         CoUninitialize();
     }).detach();
 }
@@ -776,9 +766,8 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 uint64_t now = GetTickCount64();
                 int dx = cur.x - g_app.hold_pt.x;
                 int dy = cur.y - g_app.hold_pt.y;
-                if (dx * dx + dy * dy > 9) {
+                if (dx * dx + dy * dy > 64) {
                     if (g_app.hold_triggered) {
-                        // Lookup pipeline has already fired; stop hold timer without killing the in-flight lookup!
                         KillTimer(hwnd, TIMER_HOLD);
                         return 0;
                     }
@@ -786,9 +775,7 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_app.hold_last_move_tick = now;
                     return 0;
                 }
-                uint64_t pre_dwell = g_app.config.hold_duration_ms > 350
-                    ? static_cast<uint64_t>(g_app.config.hold_duration_ms - 350) : 60;
-                if (!g_app.hold_triggered && now - g_app.hold_last_move_tick >= pre_dwell) {
+                if (!g_app.hold_triggered && now - g_app.hold_last_move_tick >= 60) {
                     g_app.hold_triggered = true;
                     KillTimer(hwnd, TIMER_HOLD);
                     trigger_lookup_at(g_app.hold_pt, true);
@@ -820,21 +807,41 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                              static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
                 return 0;
             }
-            ocr::start_snip(g_app.hInst, [](std::string text, POINT anchor, std::string err) {
-                if (!err.empty() || text.empty()) {
+            ocr::start_snip(
+                g_app.hInst,
+                [](std::string text, POINT anchor, std::string err) {
+                    if (!err.empty() || text.empty()) {
+                        LookupResponse r;
+                        r.query = "截图识别";
+                        r.error = err.empty() ? "未识别到清晰文字" : err;
+                        {
+                            std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                            g_app.pending_popup_json = dump_json(lookup_to_json(r, g_app.config, false, false));
+                        }
+                        PostMessageW(g_app.msg_hwnd,
+                                     g_app.popup_win.is_active() ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
+                                     static_cast<WPARAM>(anchor.x), static_cast<LPARAM>(anchor.y));
+                    } else {
+                        trigger_lookup_with_text(text, anchor, false, /*reuse_open_popup=*/true);
+                    }
+                },
+                [](POINT anchor) {
+                    // Immediately pop up the card showing "检测中…" right after selection release
+                    ++g_app.lookup_seq;
                     LookupResponse r;
                     r.query = "截图识别";
-                    r.error = err.empty() ? "未识别到清晰文字" : err;
+                    r.is_word = true;
+                    r.incognito = g_app.config.incognito_mode || g_app.config.privacy_mode;
+                    json lj = lookup_to_json(r, g_app.config, true, false);
+                    lj["loading_text"] = "检测中，正在识别选区文字…";
                     {
                         std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                        g_app.pending_popup_json = dump_json(lookup_to_json(r, g_app.config, false, false));
+                        g_app.pending_popup_json = dump_json(lj);
                     }
                     PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_DONE,
                                  static_cast<WPARAM>(anchor.x), static_cast<LPARAM>(anchor.y));
-                } else {
-                    trigger_lookup_with_text(text, anchor, false);
                 }
-            });
+            );
             return 0;
         }
 
