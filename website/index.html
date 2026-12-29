@@ -145,15 +145,15 @@
       gap: 10px;
     }
 
-    /* Slim, elongated buttons */
+    /* Slim, clean buttons that stay on one row */
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
-      height: 36px;
-      min-width: 196px;
-      padding: 0 28px;
+      gap: 7px;
+      height: 38px;
+      min-width: auto;
+      padding: 0 18px;
       border-radius: 3px;
       border: 1px solid transparent;
       font-family: var(--font-sans);
@@ -351,10 +351,12 @@
 
     .hero-desc {
       margin: 0 0 24px;
-      font-size: 16.5px;
-      line-height: 1.65;
+      font-size: 15.5px;
+      line-height: 1.72;
       color: var(--text-muted);
-      max-width: 490px;
+      max-width: 520px;
+      text-wrap: pretty;
+      overflow-wrap: break-word;
     }
 
     .hero-desc strong {
@@ -365,26 +367,25 @@
     .hero-cta {
       display: flex;
       flex-wrap: wrap;
-      gap: 12px;
-      margin-bottom: 22px;
+      gap: 10px;
+      margin-bottom: 20px;
     }
 
     .hero-specs {
-      display: flex;
+      display: inline-flex;
       flex-wrap: wrap;
       gap: 0;
       border: 1px solid var(--border);
       border-radius: var(--radius);
       background: var(--surface);
-      width: fit-content;
       max-width: 100%;
       overflow: hidden;
     }
 
     .spec-chip {
-      padding: 7px 14px;
+      padding: 6px 11px;
       font-family: var(--font-mono);
-      font-size: 12px;
+      font-size: 11.5px;
       color: var(--text-muted);
       border-right: 1px solid var(--border-soft);
       white-space: nowrap;
@@ -799,24 +800,29 @@
     .metric-card {
       padding: 18px 22px;
       display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 4px;
     }
 
     .metric-num {
-      font-size: 26px;
+      font-size: 24px;
       font-weight: 800;
       letter-spacing: -0.02em;
       color: var(--blue);
       font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      line-height: 1.2;
     }
 
     .metric-name {
-      font-size: 13.5px;
+      font-size: 13px;
       color: var(--text-muted);
       font-weight: 500;
-      text-align: right;
+      text-align: left;
+      line-height: 1.45;
+      text-wrap: pretty;
     }
 
     /* Sections */
@@ -873,17 +879,20 @@
     }
 
     .feature-title {
-      margin: 0 0 6px;
+      margin: 0 0 8px;
       font-size: 16px;
       font-weight: 700;
       color: var(--text);
+      text-wrap: balance;
     }
 
     .feature-body {
       margin: 0;
       font-size: 13.5px;
       color: var(--text-muted);
-      line-height: 1.6;
+      line-height: 1.68;
+      text-wrap: pretty;
+      overflow-wrap: break-word;
     }
 
     /* Trigger mode cards */
@@ -917,6 +926,7 @@
       color: var(--text);
       font-size: 12px;
       font-weight: 600;
+      white-space: nowrap;
     }
 
     .select-mock {
@@ -926,6 +936,7 @@
       border-right: 2px solid var(--blue);
       color: var(--text);
       font-size: 12.5px;
+      white-space: nowrap;
     }
 
     .trigger-title {
@@ -933,13 +944,16 @@
       font-size: 15.5px;
       font-weight: 700;
       color: var(--text);
+      text-wrap: balance;
     }
 
     .trigger-body {
       margin: 0;
       font-size: 13.5px;
       color: var(--text-muted);
-      line-height: 1.55;
+      line-height: 1.65;
+      text-wrap: pretty;
+      overflow-wrap: break-word;
     }
 
     /* Dictionary split section */
@@ -976,9 +990,12 @@
     }
 
     .step-text {
-      font-size: 14px;
+      font-size: 13.5px;
       color: var(--text);
       font-weight: 500;
+      line-height: 1.62;
+      text-wrap: pretty;
+      overflow-wrap: break-word;
     }
 
     .table-card {
@@ -1000,12 +1017,20 @@
       font-weight: 600;
       color: var(--text);
       border-bottom: 1px solid var(--border);
+      white-space: nowrap;
     }
 
     .fmt-table tbody td {
       padding: 12px 16px;
       border-bottom: 1px solid var(--border-soft);
       color: var(--text);
+      line-height: 1.58;
+      text-wrap: pretty;
+    }
+
+    .fmt-table tbody td:nth-child(1),
+    .fmt-table tbody td:nth-child(2) {
+      white-space: nowrap;
     }
 
     .fmt-table tbody tr:last-child td {
@@ -1311,7 +1336,7 @@
         <h1 class="hero-title">WinkUp</h1>
         <p class="hero-subtitle">Look up for Windows &amp; macOS</p>
         <p class="hero-desc" data-i18n="heroDesc">
-          跨平台全局划词翻译与多引擎截图 OCR 工具，<strong>轻量化，低内存占用</strong>。支持<strong>极客模式</strong>（保留完整释义并降低 GPU/内存占用）、<strong>Ctrl+左键点词即译</strong>、剪映等非文本软件零干扰与全格式剪贴板无损恢复、RapidOCR / WinRT / Apple Vision 离线识别、8 语种离线词典、专注模式及在线自动更新。
+          跨平台全局划词翻译与多引擎截图 OCR 工具，<strong>轻量化、低内存占用</strong>。支持<strong>极客模式</strong>（保留完整释义并降低占用）、<strong>Ctrl+左键点词即译</strong>、非文本软件零干扰与剪贴板全格式无损恢复，内置多语种离线词典、专注模式与在线自动更新。
         </p>
 
         <div class="hero-cta">
@@ -1319,15 +1344,15 @@
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 2.5v8m0 0l-3-3m3 3l3-3M2.5 13h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
             </svg>
-            <span data-i18n="btnDownload">下载 Windows 安装包</span>
+            <span data-i18n="btnDownload">Windows 版</span>
           </button>
           <button class="btn btn-secondary" type="button" data-action="download-mac">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <path d="M11.18 8.33c-.02-1.76 1.44-2.61 1.5-2.65-.82-1.2-2.1-1.36-2.55-1.38-1.08-.11-2.11.64-2.66.64-.55 0-1.4-.62-2.31-.6-1.19.02-2.29.69-2.9 1.76-1.24 2.15-.32 5.33.89 7.07.59.85 1.29 1.81 2.21 1.78.89-.04 1.23-.57 2.3-.57 1.07 0 1.38.57 2.31.55.96-.02 1.56-.87 2.15-1.72.68-.99.96-1.95.98-2-.02-.01-1.9-.73-1.92-2.88zM9.42 3.16c.49-.59.82-1.41.73-2.24-.71.03-1.57.47-2.08 1.06-.45.52-.85 1.36-.74 2.17.79.06 1.6-.4 2.09-.99z"/>
             </svg>
-            <span data-i18n="btnDownloadMac">下载 macOS (DMG)</span>
+            <span data-i18n="btnDownloadMac">macOS 版</span>
           </button>
-          <button class="btn btn-secondary" type="button" data-action="github" style="min-width:140px;padding:0 18px;">
+          <button class="btn btn-secondary" type="button" data-action="github">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.5 7.5 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
             </svg>
@@ -1337,8 +1362,8 @@
 
         <div class="hero-specs">
           <div class="spec-chip"><strong>v1.4.2</strong></div>
-          <div class="spec-chip">Windows 10/11</div>
-          <div class="spec-chip">macOS 12+ Universal</div>
+          <div class="spec-chip">Win 10/11</div>
+          <div class="spec-chip">macOS 12+</div>
           <div class="spec-chip">~1.5 MB</div>
           <div class="spec-chip">MIT</div>
         </div>
@@ -1385,15 +1410,15 @@
     <div class="metrics-strip reveal">
       <div class="tilt-card metric-card">
         <span class="metric-num">Win + Mac</span>
-        <span class="metric-name" data-i18n="m1">原生双端安装包 / 极客模式低占用</span>
+        <span class="metric-name" data-i18n="m1">原生双端安装包 · 极客模式低占用</span>
       </div>
       <div class="tilt-card metric-card">
-        <span class="metric-num" data-i18n="m2Val">4 大引擎</span>
-        <span class="metric-name" data-i18n="m2Label">RapidOCR / WinRT / Apple Vision / AI</span>
+        <span class="metric-num" data-i18n="m2Val">4 大 OCR 引擎</span>
+        <span class="metric-name" data-i18n="m2Label">RapidOCR、WinRT、Apple Vision 与 AI</span>
       </div>
       <div class="tilt-card metric-card">
-        <span class="metric-num" data-i18n="m3Val">77 万+</span>
-        <span class="metric-name" data-i18n="m3Label">8 语种离线词库 / 9 组自然语音</span>
+        <span class="metric-num" data-i18n="m3Val">77 万+ 词条</span>
+        <span class="metric-name" data-i18n="m3Label">8 语种离线词库 · 9 组自然语音</span>
       </div>
     </div>
 
@@ -1677,15 +1702,15 @@
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M8 2.5v8m0 0l-3-3m3 3l3-3M2.5 13h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
           </svg>
-          <span data-i18n="btnDownload">下载 Windows 安装包</span>
+          <span data-i18n="btnDownload">Windows 版</span>
         </button>
         <button class="btn btn-secondary" type="button" data-action="download-mac">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path d="M11.18 8.33c-.02-1.76 1.44-2.61 1.5-2.65-.82-1.2-2.1-1.36-2.55-1.38-1.08-.11-2.11.64-2.66.64-.55 0-1.4-.62-2.31-.6-1.19.02-2.29.69-2.9 1.76-1.24 2.15-.32 5.33.89 7.07.59.85 1.29 1.81 2.21 1.78.89-.04 1.23-.57 2.3-.57 1.07 0 1.38.57 2.31.55.96-.02 1.56-.87 2.15-1.72.68-.99.96-1.95.98-2-.02-.01-1.9-.73-1.92-2.88zM9.42 3.16c.49-.59.82-1.41.73-2.24-.71.03-1.57.47-2.08 1.06-.45.52-.85 1.36-.74 2.17.79.06 1.6-.4 2.09-.99z"/>
           </svg>
-          <span data-i18n="btnDownloadMac">下载 macOS (DMG)</span>
+          <span data-i18n="btnDownloadMac">macOS 版</span>
         </button>
-        <button class="btn btn-secondary" type="button" data-action="github" style="min-width:140px;padding:0 18px;">
+        <button class="btn btn-secondary" type="button" data-action="github">
           <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
             <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.5 7.5 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
           </svg>
@@ -1726,24 +1751,24 @@
         navShots: "界面预览",
         navDownload: "下载",
         navHome: "回到主站",
-        heroDesc: "跨平台全局划词翻译与多引擎截图 OCR 工具，<strong>轻量化，低内存占用</strong>。支持<strong>极客模式</strong>（保留完整释义并降低 GPU/内存占用）、<strong>Ctrl+左键点词即译</strong>、剪映等非文本软件零干扰与全格式剪贴板无损恢复、RapidOCR / WinRT / Apple Vision 离线识别、8 语种离线词典、专注模式及在线自动更新。",
-        btnDownload: "下载 Windows 安装包",
-        btnDownloadMac: "下载 macOS (DMG)",
+        heroDesc: "跨平台全局划词翻译与多引擎截图 OCR 工具，<strong>轻量化、低内存占用</strong>。支持<strong>极客模式</strong>（保留完整释义并降低占用）、<strong>Ctrl+左键点词即译</strong>、非文本软件零干扰与剪贴板全格式无损恢复，内置多语种离线词典、专注模式与在线自动更新。",
+        btnDownload: "Windows 版",
+        btnDownloadMac: "macOS 版",
         btnGithub: "GitHub",
-        m1: "原生双端安装包 / 极客模式低占用",
-        m2Val: "4 大引擎",
-        m2Label: "RapidOCR / WinRT / Apple Vision / AI",
-        m3Val: "77 万+",
-        m3Label: "8 语种离线词库 / 9 组自然语音",
+        m1: "原生双端安装包 · 极客模式低占用",
+        m2Val: "4 大 OCR 引擎",
+        m2Label: "RapidOCR、WinRT、Apple Vision 与 AI",
+        m3Val: "77 万+ 词条",
+        m3Label: "8 语种离线词库 · 9 组自然语音",
         hFeatures: "核心特性",
         f1Title: "极客模式与低占用原生架构",
-        f1Body: "Windows 原生 C++20 / macOS 原生 Swift 打造，SQLite 内存映射与 HTTP/2 长连接预热；全新「极客模式」完整保留全部释义与例句，去除冗余控件并关闭毛玻璃与动画，显著降低 GPU 与内存占用。",
+        f1Body: "Windows 原生 C++20 与 macOS 原生 Swift 打造，内置 SQLite 内存映射与 HTTP/2 连接预热。开启「极客模式」可保留全部释义与例句，同时去除冗余控件、关闭毛玻璃与动画以降低占用。",
         f5Title: "多引擎离线与云端截图 OCR",
-        f5Body: "快捷键或左右键和弦框选识别：Windows 支持 RapidOCR PP-OCRv4（免费本地神经模型）、Windows WinRT（离线）、OCR.space 与 AI Vision；macOS 原生直调 Apple Vision 离线引擎。",
+        f5Body: "快捷键或左右键同按即可框选识别：Windows 支持 RapidOCR PP-OCRv4、WinRT 离线引擎、OCR.space 与 AI Vision；macOS 原生直调 Apple Vision 神经引擎离线识别。",
         f2Title: "多语种离线词典 + 双向多源翻译",
-        f2Body: "内置 77 万词 ECDICT、CC-CEDICT 汉英、Webster 及日韩德法西意离线词库一键下载，离线命中支持一键在线补充查询；支持中译英双向翻译、词形还原与扫描 PDF 断词修复，集成国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。",
-        f6Title: "零干扰取词、全格式剪贴板与专注模式",
-        f6Body: "自动识别文本光标与控件，在剪映等非文本软件长按拖拽绝不误触快捷键；取词全程无损保留原剪贴板文字/图片/文件/富文本（不污染 Win+V）；内置专注模式（应用图标一键勾选）、隐私模式与中英双语界面。",
+        f2Body: "内置 77 万词 ECDICT、CC-CEDICT 汉英、Webster 及日韩德法西意词库，离线命中支持一键在线补充；支持词形还原与扫描 PDF 修复，集成国内直连、Google、DeepSeek、通义千问、智谱、OpenAI 与 DeepL。",
+        f6Title: "零干扰取词、剪贴板保护与专注模式",
+        f6Body: "自动识别文本光标与控件，在剪映等非文本软件长按拖拽绝不误触快捷键；取词全程无损保留原剪贴板文字、图片、文件与富文本（不污染 Win+V）；内置专注模式、隐私模式与中英双语界面。",
         f4Title: "弹窗深度个性化与实时预览",
         f4Body: "全新个性化设置页支持自定义弹窗颜色、透明度、中英文字体、排版密度、宽高圆角与 8 项内容模块显隐，右侧实时预览所见即所得，搭配原生 Acrylic 毛玻璃与 VSync 动效。",
         f3Title: "9 组自然语音、文件夹生词本与自动更新",
@@ -1792,14 +1817,14 @@
         navDownload: "Download",
         navHome: "Main Site",
         heroDesc: "Lightweight cross-platform global translator & multi-engine screenshot OCR for <strong>Windows &amp; macOS</strong>. Features <strong>Geek Mode</strong> (full definitions with minimal chrome &amp; lower GPU/RAM), <strong>Ctrl+Click</strong> instant word lookup, zero non-text interference, lossless full-format clipboard restore, RapidOCR / WinRT / Apple Vision OCR, Focus Mode, and auto-updates.",
-        btnDownload: "Download for Windows",
-        btnDownloadMac: "Download for macOS (DMG)",
+        btnDownload: "Windows",
+        btnDownloadMac: "macOS (DMG)",
         btnGithub: "GitHub",
-        m1: "Native Win & Mac / Geek Mode",
-        m2Val: "4 Engines",
-        m2Label: "RapidOCR / WinRT / Apple Vision / AI",
-        m3Val: "770k+",
-        m3Label: "8-Lang Offline Dicts / 9 TTS Voices",
+        m1: "Native Win & Mac · Low-Overhead Geek Mode",
+        m2Val: "4 OCR Engines",
+        m2Label: "RapidOCR, WinRT, Apple Vision & AI",
+        m3Val: "770k+ Entries",
+        m3Label: "8-Lang Offline Dicts · 9 TTS Voices",
         hFeatures: "Features",
         f1Title: "Geek Mode & Low-Overhead Native Core",
         f1Body: "Native C++20 on Windows and Swift on macOS with SQLite mmap & HTTP/2 warmup. Geek Mode preserves full definitions and examples while stripping chrome, blur, and animations to cut GPU and RAM usage.",
