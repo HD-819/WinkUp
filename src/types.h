@@ -8,6 +8,7 @@ struct AppConfig {
     bool trigger_hold = true;
     int hold_duration_ms = 250;
     bool trigger_middle_click = false;
+    bool trigger_ctrl_click = true;  // Hold Ctrl + left click to auto-select & translate word under cursor
     bool trigger_hotkey = true;
     std::string hotkey_mode = "alt"; // "alt", "shift", "ctrl_d"
 

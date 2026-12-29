@@ -9,7 +9,8 @@ constexpr UINT WM_APP_FORCE_TRIGGER = WM_APP + 101;
 constexpr UINT WM_APP_DISMISS_POPUP = WM_APP + 102;
 constexpr UINT WM_APP_START_HOLD    = WM_APP + 103;
 constexpr UINT WM_APP_CANCEL_HOLD   = WM_APP + 104;
-constexpr UINT WM_APP_OCR_TRIGGER   = WM_APP + 105;
+constexpr UINT WM_APP_OCR_TRIGGER        = WM_APP + 105;
+constexpr UINT WM_APP_CTRL_CLICK_TRIGGER = WM_APP + 106;
 
 namespace input_hook {
 

@@ -90,6 +90,7 @@ static json config_to_json(const AppConfig& c) {
         {"trigger_hold", c.trigger_hold},
         {"hold_duration_ms", c.hold_duration_ms},
         {"trigger_middle_click", c.trigger_middle_click},
+        {"trigger_ctrl_click", c.trigger_ctrl_click},
         {"trigger_hotkey", c.trigger_hotkey},
         {"hotkey_mode", c.hotkey_mode},
         {"theme", c.theme},
@@ -599,6 +600,7 @@ static void handle_console_message(const std::string& raw) {
             if (g_app.config.hold_duration_ms < 120) g_app.config.hold_duration_ms = 120;
             if (g_app.config.hold_duration_ms > 1000) g_app.config.hold_duration_ms = 1000;
             g_app.config.trigger_middle_click = c.value("trigger_middle_click", g_app.config.trigger_middle_click);
+            g_app.config.trigger_ctrl_click = c.value("trigger_ctrl_click", g_app.config.trigger_ctrl_click);
             g_app.config.trigger_hotkey = c.value("trigger_hotkey", g_app.config.trigger_hotkey);
             g_app.config.hotkey_mode = c.value("hotkey_mode", g_app.config.hotkey_mode);
             g_app.config.theme = c.value("theme", g_app.config.theme);
@@ -1143,6 +1145,23 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_APP_FORCE_TRIGGER: {
             POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
             trigger_lookup_at(pt);
+            return 0;
+        }
+
+        case WM_APP_CTRL_CLICK_TRIGGER: {
+            if (g_app.paused || ocr::is_snipping()) return 0;
+            if (selection::is_foreground_blacklisted(g_app.config.blacklist)) return 0;
+            POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
+            uint64_t seq = ++g_app.lookup_seq;
+            AppConfig cfg_copy = g_app.config;
+            std::thread([pt, seq, cfg_copy]() {
+                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                std::string word = utf::normalize_pdf_text(selection::capture_word_at(pt));
+                if (!word.empty() && seq == g_app.lookup_seq.load()) {
+                    run_lookup_pipeline(word, pt, seq, cfg_copy, false, true);
+                }
+                CoUninitialize();
+            }).detach();
             return 0;
         }
 

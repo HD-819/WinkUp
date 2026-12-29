@@ -900,6 +900,7 @@
         <h3>触发方式（点击分页分别配置）</h3>
         <div class="trigger-tabs" id="triggerTabs">
           <button type="button" class="trigger-tab active" data-tpane="hold"><span class="trigger-dot on" id="tdot_hold"></span>长按划词</button>
+          <button type="button" class="trigger-tab" data-tpane="ctrlclick"><span class="trigger-dot on" id="tdot_ctrlclick"></span>Ctrl + 左键</button>
           <button type="button" class="trigger-tab" data-tpane="hotkey"><span class="trigger-dot on" id="tdot_hotkey"></span>快捷键</button>
           <button type="button" class="trigger-tab" data-tpane="middle"><span class="trigger-dot" id="tdot_middle"></span>鼠标中键</button>
           <button type="button" class="trigger-tab" data-tpane="ocr"><span class="trigger-dot on" id="tdot_ocr"></span>截图 OCR</button>
@@ -919,6 +920,16 @@
               <div class="setting-sub">推荐 200ms–350ms，兼顾流畅与防误触</div>
             </div>
             <input type="range" min="150" max="600" step="25" id="cfg_hold_ms" style="width:160px;">
+          </div>
+        </div>
+
+        <div class="trigger-pane" id="tpane-ctrlclick">
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">按住 Ctrl + 左键单击取词翻译</div>
+              <div class="setting-sub">在任意文档、网页或 PDF 中按住 Ctrl 并左键单击单词，自动选取光标处的词并弹出翻译</div>
+            </div>
+            <input type="checkbox" class="switch" id="cfg_trigger_ctrl_click">
           </div>
         </div>
 
@@ -1440,6 +1451,7 @@ let settingsDirty = false;
 function syncTriggerDots() {
   const setDot = (id, on) => { const el = document.getElementById(id); if (el) el.classList.toggle('on', !!on); };
   setDot('tdot_hold', document.getElementById('cfg_trigger_hold').checked);
+  setDot('tdot_ctrlclick', document.getElementById('cfg_trigger_ctrl_click').checked);
   setDot('tdot_hotkey', document.getElementById('cfg_trigger_hotkey').checked);
   setDot('tdot_middle', document.getElementById('cfg_trigger_middle').checked);
   setDot('tdot_ocr', document.getElementById('cfg_ocr_hotkey_enabled').checked || document.getElementById('cfg_ocr_chord_enabled').checked);
@@ -2417,6 +2429,7 @@ function renderConfig() {
   document.getElementById('cfg_trigger_hotkey').checked = !!c.trigger_hotkey;
   document.getElementById('cfg_hotkey_mode').value = c.hotkey_mode || 'alt';
   document.getElementById('cfg_trigger_middle').checked = !!c.trigger_middle_click;
+  document.getElementById('cfg_trigger_ctrl_click').checked = c.trigger_ctrl_click !== false;
   document.getElementById('cfg_ocr_hotkey_enabled').checked = c.ocr_hotkey_enabled !== false;
   document.getElementById('cfg_ocr_hotkey').value = c.ocr_hotkey || 'alt_s';
   document.getElementById('cfg_ocr_chord_enabled').checked = c.ocr_chord_enabled !== false;
@@ -2779,6 +2792,7 @@ document.getElementById('saveCfgBtn').onclick = () => {
       trigger_hotkey: document.getElementById('cfg_trigger_hotkey').checked,
       hotkey_mode: document.getElementById('cfg_hotkey_mode').value,
       trigger_middle_click: document.getElementById('cfg_trigger_middle').checked,
+      trigger_ctrl_click: document.getElementById('cfg_trigger_ctrl_click').checked,
       ocr_hotkey_enabled: document.getElementById('cfg_ocr_hotkey_enabled').checked,
       ocr_hotkey: document.getElementById('cfg_ocr_hotkey').value,
       ocr_chord_enabled: document.getElementById('cfg_ocr_chord_enabled').checked,
@@ -3117,6 +3131,9 @@ const EN_DICT = {
   '复制译文': 'Copy',
   '触发方式（点击分页分别配置）': 'Trigger Methods (Select Tab)',
   '长按划词': 'Hold Click',
+  'Ctrl + 左键': 'Ctrl + Click',
+  '按住 Ctrl + 左键单击取词翻译': 'Ctrl + Left Click Word Lookup',
+  '在任意文档、网页或 PDF 中按住 Ctrl 并左键单击单词，自动选取光标处的词并弹出翻译': 'Hold Ctrl and left-click a word to auto-select and translate it',
   '快捷键': 'Hotkey',
   '鼠标中键': 'Middle Click',
   '截图 OCR': 'Screenshot OCR',

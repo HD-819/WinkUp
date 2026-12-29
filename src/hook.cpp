@@ -24,6 +24,7 @@ static std::atomic<bool> g_popup_pinned{false};
 // Config atomics (lock-free read inside hook callbacks)
 static std::atomic<bool> g_trigger_hold{true};
 static std::atomic<bool> g_trigger_middle{false};
+static std::atomic<bool> g_trigger_ctrl_click{true};
 static std::atomic<bool> g_trigger_hotkey{true};
 static std::atomic<int>  g_hotkey_mode{0}; // 0=alt, 1=shift, 2=ctrl_d
 static std::atomic<bool> g_ocr_hotkey_enabled{true};
@@ -33,6 +34,8 @@ static std::atomic<bool> g_ocr_chord_enabled{true};
 // Hold tracking state (only accessed on hook thread)
 static bool g_lbutton_down = false;
 static bool g_rbutton_down = false;
+static bool g_ctrl_click_pending = false;
+static POINT g_ctrl_click_pt{0, 0};
 
 // Tap-key tracking for single Alt / Shift tap
 static bool g_alt_clean = false;
@@ -66,10 +69,21 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                     g_lbutton_down = true;
                     // Left + Right mouse buttons simultaneously trigger screenshot OCR
                     if (g_ocr_chord_enabled.load() && g_rbutton_down) {
+                        g_ctrl_click_pending = false;
                         PostMessageW(g_target_hwnd, WM_APP_CANCEL_HOLD, 0, 0);
                         PostMessageW(g_target_hwnd, WM_APP_OCR_TRIGGER, 0, 0);
                         return 1;
                     }
+                    // Ctrl + Left click: auto-select and translate the word under cursor on release
+                    bool ctrl_down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                    bool alt_down = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                    bool shift_down = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                    if (g_trigger_ctrl_click.load() && ctrl_down && !alt_down && !shift_down && !point_in_popup(pt)) {
+                        g_ctrl_click_pending = true;
+                        g_ctrl_click_pt = pt;
+                        break;
+                    }
+                    g_ctrl_click_pending = false;
                     if (g_trigger_hold.load() && !point_in_popup(pt)) {
                         PostMessageW(g_target_hwnd, WM_APP_START_HOLD,
                                      static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
@@ -101,6 +115,15 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                     if (g_lbutton_down) {
                         g_lbutton_down = false;
                         PostMessageW(g_target_hwnd, WM_APP_CANCEL_HOLD, 0, 0);
+                    }
+                    if (g_ctrl_click_pending) {
+                        g_ctrl_click_pending = false;
+                        int dx = pt.x - g_ctrl_click_pt.x;
+                        int dy = pt.y - g_ctrl_click_pt.y;
+                        if (dx * dx + dy * dy <= 36 && !point_in_popup(pt)) {
+                            PostMessageW(g_target_hwnd, WM_APP_CTRL_CLICK_TRIGGER,
+                                         static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+                        }
                     }
                     break;
                 }
@@ -258,6 +281,7 @@ void uninstall() {
 void update_config(const AppConfig& cfg) {
     g_trigger_hold.store(cfg.trigger_hold);
     g_trigger_middle.store(cfg.trigger_middle_click);
+    g_trigger_ctrl_click.store(cfg.trigger_ctrl_click);
     g_trigger_hotkey.store(cfg.trigger_hotkey);
     int m = 0;
     if (cfg.hotkey_mode == "shift") m = 1;

@@ -202,6 +202,61 @@ std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor) {
     return try_uia_selection(cursor_pt, allow_word_at_cursor);
 }
 
+std::string capture_word_at(POINT cursor_pt) {
+    HWND fg = GetForegroundWindow();
+    if (fg) {
+        wchar_t cls[64] = {};
+        GetClassNameW(fg, cls, 64);
+        if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 || wcscmp(cls, L"Shell_TrayWnd") == 0) {
+            return {};
+        }
+    }
+
+    // 1. Try UI Automation word-at-point directly (zero interference with target app selection)
+    ComPtr<IUIAutomation> uia;
+    if (SUCCEEDED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&uia))) && uia) {
+        ComPtr<IUIAutomationElement> pt_elem;
+        if (SUCCEEDED(uia->ElementFromPoint(cursor_pt, &pt_elem)) && pt_elem) {
+            ComPtr<IUIAutomationTextPattern> tp;
+            if (SUCCEEDED(pt_elem->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&tp))) && tp) {
+                ComPtr<IUIAutomationTextRange> range;
+                if (SUCCEEDED(tp->RangeFromPoint(cursor_pt, &range)) && range) {
+                    if (SUCCEEDED(range->ExpandToEnclosingUnit(TextUnit_Word))) {
+                        BSTR bstr = nullptr;
+                        if (SUCCEEDED(range->GetText(80, &bstr)) && bstr) {
+                            std::wstring ws(bstr, SysStringLen(bstr));
+                            SysFreeString(bstr);
+                            std::string word = utf::normalize_pdf_text(utf::to_utf8(ws));
+                            if (!word.empty() && word.size() <= 45) return word;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Fallback for PDF viewers / web canvas / apps without UIA TextPattern:
+    //    release Ctrl logically, synthesize a double-click at cursor_pt to select the word, then safe Ctrl+C.
+    if (GetAsyncKeyState(VK_CONTROL) & 0x8000) {
+        INPUT up{};
+        up.type = INPUT_KEYBOARD;
+        up.ki.wVk = VK_CONTROL;
+        up.ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(1, &up, sizeof(INPUT));
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+
+    INPUT clicks[4] = {};
+    clicks[0].type = INPUT_MOUSE; clicks[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    clicks[1].type = INPUT_MOUSE; clicks[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    clicks[2].type = INPUT_MOUSE; clicks[2].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    clicks[3].type = INPUT_MOUSE; clicks[3].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    SendInput(4, clicks, sizeof(INPUT));
+    std::this_thread::sleep_for(std::chrono::milliseconds(55));
+
+    return try_clipboard_fallback();
+}
+
 void warm_up() {
     std::thread([]() {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
