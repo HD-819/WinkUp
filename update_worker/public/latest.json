@@ -1,7 +1,7 @@
 {
-    "version":  "1.3.10",
+    "version":  "1.3.11",
     "released_at":  "2026-12-29",
-    "notes":  "v1.3.10 更新：优化控制台默认启动窗口尺寸与比例，提升查词响应稳定性与流畅度。",
+    "notes":  "v1.3.11 更新：1. 修复在剪映等非文本界面长按或拖拽鼠标误触发 Ctrl+C 等快捷键干扰的问题（仅在文本选词场景注入取词，非文本区域静默零干扰）；2. 升级取词剪贴板保护为全格式无损备份与恢复（完整保留原文字、图片、文件、富文本及空剪贴板状态，避免污染 Win+V 历史）。",
     "download_url":  "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
-    "sha256":  "ecd2031061d9ba417f0241902727a8958ab64eabbafd2e1cc63310182e4d67ce"
+    "sha256":  "bda2f9edb92463279937d14392fc750cfba55d220f8a6e6a6583cf3b2ccb302a"
 }

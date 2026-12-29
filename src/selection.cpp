@@ -5,10 +5,74 @@
 #include <wrl/client.h>
 #include <thread>
 #include <chrono>
+#include <utility>
+#include <cstdint>
 
 using Microsoft::WRL::ComPtr;
 
 namespace selection {
+
+bool is_text_cursor() {
+    CURSORINFO ci{};
+    ci.cbSize = sizeof(ci);
+    if (!GetCursorInfo(&ci) || (ci.flags & CURSOR_SHOWING) == 0 || !ci.hCursor) return false;
+    static HCURSOR hIBeam = LoadCursorW(nullptr, IDC_IBEAM);
+    return ci.hCursor == hIBeam;
+}
+
+bool is_non_text_action_cursor() {
+    CURSORINFO ci{};
+    ci.cbSize = sizeof(ci);
+    if (!GetCursorInfo(&ci) || (ci.flags & CURSOR_SHOWING) == 0 || !ci.hCursor) return false;
+    static HCURSOR hHand     = LoadCursorW(nullptr, IDC_HAND);
+    static HCURSOR hSizeAll  = LoadCursorW(nullptr, IDC_SIZEALL);
+    static HCURSOR hSizeNS   = LoadCursorW(nullptr, IDC_SIZENS);
+    static HCURSOR hSizeWE   = LoadCursorW(nullptr, IDC_SIZEWE);
+    static HCURSOR hSizeNWSE = LoadCursorW(nullptr, IDC_SIZENWSE);
+    static HCURSOR hSizeNESW = LoadCursorW(nullptr, IDC_SIZENESW);
+    static HCURSOR hCross    = LoadCursorW(nullptr, IDC_CROSS);
+    static HCURSOR hNo       = LoadCursorW(nullptr, IDC_NO);
+    static HCURSOR hWait     = LoadCursorW(nullptr, IDC_WAIT);
+    static HCURSOR hAppStart = LoadCursorW(nullptr, IDC_APPSTARTING);
+    HCURSOR c = ci.hCursor;
+    return c == hHand || c == hSizeAll || c == hSizeNS || c == hSizeWE ||
+           c == hSizeNWSE || c == hSizeNESW || c == hCross || c == hNo ||
+           c == hWait || c == hAppStart;
+}
+
+static bool is_non_text_uia_control(POINT pt) {
+    ComPtr<IUIAutomation> uia;
+    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&uia))) || !uia) {
+        return false;
+    }
+    ComPtr<IUIAutomationElement> elem;
+    if (FAILED(uia->ElementFromPoint(pt, &elem)) || !elem) return false;
+    // If the element explicitly supports TextPattern, treat it as text-capable
+    ComPtr<IUIAutomationTextPattern> tp;
+    if (SUCCEEDED(elem->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&tp))) && tp) {
+        return false;
+    }
+    CONTROLTYPEID ct = 0;
+    if (FAILED(elem->get_CurrentControlType(&ct))) return false;
+    switch (ct) {
+        case UIA_ButtonControlTypeId:
+        case UIA_SplitButtonControlTypeId:
+        case UIA_SliderControlTypeId:
+        case UIA_ThumbControlTypeId:
+        case UIA_ScrollBarControlTypeId:
+        case UIA_ImageControlTypeId:
+        case UIA_MenuItemControlTypeId:
+        case UIA_TabItemControlTypeId:
+        case UIA_TitleBarControlTypeId:
+        case UIA_CheckBoxControlTypeId:
+        case UIA_RadioButtonControlTypeId:
+        case UIA_ComboBoxControlTypeId:
+        case UIA_ToolBarControlTypeId:
+            return true;
+        default:
+            return false;
+    }
+}
 
 std::string get_foreground_process_name() {
     HWND fg = GetForegroundWindow();
@@ -105,8 +169,108 @@ static std::string try_uia_selection(POINT cursor_pt, bool allow_word_at_cursor)
     return {};
 }
 
+static bool open_clipboard_retry(int retries = 10, int delay_ms = 5) {
+    for (int i = 0; i < retries; ++i) {
+        if (OpenClipboard(nullptr)) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(delay_ms));
+    }
+    return false;
+}
+
+static bool is_non_hglobal_clipboard_format(UINT fmt) {
+    switch (fmt) {
+        case CF_BITMAP:
+        case CF_ENHMETAFILE:
+        case CF_METAFILEPICT:
+        case CF_PALETTE:
+        case CF_OWNERDISPLAY:
+        case CF_DSPBITMAP:
+        case CF_DSPENHMETAFILE:
+        case CF_DSPMETAFILEPICT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+struct ClipboardBackup {
+    std::vector<std::pair<UINT, std::vector<uint8_t>>> entries;
+    bool captured = false;
+    bool was_empty = true;
+
+    void save() {
+        entries.clear();
+        captured = false;
+        was_empty = true;
+        if (!open_clipboard_retry()) return;
+
+        captured = true;
+        UINT fmt = 0;
+        constexpr SIZE_T kMaxFormatBytes = 64u * 1024u * 1024u; // 64 MB cap per format
+        while ((fmt = EnumClipboardFormats(fmt)) != 0) {
+            was_empty = false;
+            if (is_non_hglobal_clipboard_format(fmt)) continue;
+            HANDLE hData = GetClipboardData(fmt);
+            if (!hData) continue;
+            SIZE_T sz = GlobalSize(hData);
+            if (sz == 0 || sz > kMaxFormatBytes) continue;
+            const void* ptr = GlobalLock(hData);
+            if (ptr) {
+                std::vector<uint8_t> buf(sz);
+                memcpy(buf.data(), ptr, sz);
+                GlobalUnlock(hData);
+                entries.emplace_back(fmt, std::move(buf));
+            }
+        }
+        CloseClipboard();
+    }
+
+    void restore() const {
+        if (!captured) return;
+        if (!open_clipboard_retry(12, 6)) return;
+
+        EmptyClipboard();
+        if (!was_empty) {
+            for (const auto& [fmt, buf] : entries) {
+                HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, buf.size());
+                if (!hMem) continue;
+                void* dst = GlobalLock(hMem);
+                if (dst) {
+                    memcpy(dst, buf.data(), buf.size());
+                    GlobalUnlock(hMem);
+                    if (!SetClipboardData(fmt, hMem)) {
+                        GlobalFree(hMem);
+                    }
+                } else {
+                    GlobalFree(hMem);
+                }
+            }
+        }
+        // Ask Windows Clipboard History not to record the restoration as a duplicate entry
+        static UINT fmtExclude = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+        static UINT fmtNoHist  = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+        auto set_dword_fmt = [](UINT f, DWORD v) {
+            if (!f) return;
+            HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+            if (!h) return;
+            void* p = GlobalLock(h);
+            if (p) {
+                memcpy(p, &v, sizeof(DWORD));
+                GlobalUnlock(h);
+                if (!SetClipboardData(f, h)) GlobalFree(h);
+            } else {
+                GlobalFree(h);
+            }
+        };
+        set_dword_fmt(fmtExclude, 1);
+        set_dword_fmt(fmtNoHist, 0);
+
+        CloseClipboard();
+    }
+};
+
 static bool get_clipboard_unicode(std::wstring& out) {
-    if (!OpenClipboard(nullptr)) return false;
+    if (!open_clipboard_retry(6, 4)) return false;
     bool ok = false;
     HANDLE hData = GetClipboardData(CF_UNICODETEXT);
     if (hData) {
@@ -119,22 +283,6 @@ static bool get_clipboard_unicode(std::wstring& out) {
     }
     CloseClipboard();
     return ok;
-}
-
-static void set_clipboard_unicode(const std::wstring& text) {
-    if (!OpenClipboard(nullptr)) return;
-    EmptyClipboard();
-    size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-    if (hMem) {
-        void* dst = GlobalLock(hMem);
-        if (dst) {
-            memcpy(dst, text.c_str(), bytes);
-            GlobalUnlock(hMem);
-            SetClipboardData(CF_UNICODETEXT, hMem);
-        }
-    }
-    CloseClipboard();
 }
 
 static void send_ctrl_c() {
@@ -159,8 +307,8 @@ static void send_ctrl_c() {
 }
 
 static std::string try_clipboard_fallback() {
-    std::wstring saved;
-    bool had_text = get_clipboard_unicode(saved);
+    ClipboardBackup backup;
+    backup.save();
     DWORD seq_before = GetClipboardSequenceNumber();
 
     send_ctrl_c();
@@ -174,15 +322,15 @@ static std::string try_clipboard_fallback() {
         }
     }
 
-    // Restore user's original clipboard text if changed
-    if (GetClipboardSequenceNumber() != seq_before && had_text) {
-        set_clipboard_unicode(saved);
+    // Restore all original clipboard formats (text, images, files, rich text, or empty)
+    if (GetClipboardSequenceNumber() != seq_before) {
+        backup.restore();
     }
 
     return utf::normalize_pdf_text(utf::to_utf8(captured));
 }
 
-std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor) {
+std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor, bool allow_ctrl_c) {
     // Skip desktop / shell tray
     HWND fg = GetForegroundWindow();
     if (fg) {
@@ -193,7 +341,13 @@ std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor) {
         }
     }
 
-    // 1. Prefer safe Ctrl+C with backup/restore first: guarantees exact visual selection in
+    if (!allow_ctrl_c) {
+        // Non-text context (e.g. timeline/canvas drag in video or image editors):
+        // do not inject Ctrl+C; only read an existing UIA text selection silently.
+        return try_uia_selection(cursor_pt, false);
+    }
+
+    // 1. Prefer safe Ctrl+C with full-format backup/restore first: guarantees exact visual selection in
     //    PDF viewers (Edge/Chrome PDFium), EPUB readers, and zoomed pages where UIA text offsets drift.
     std::string text = try_clipboard_fallback();
     if (!text.empty()) return text;
@@ -210,6 +364,14 @@ std::string capture_word_at(POINT cursor_pt) {
         if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 || wcscmp(cls, L"Shell_TrayWnd") == 0) {
             return {};
         }
+    }
+
+    // Avoid interfering with links, resize handles, sliders, buttons, or canvas controls
+    if (is_non_text_action_cursor()) {
+        return {};
+    }
+    if (!is_text_cursor() && is_non_text_uia_control(cursor_pt)) {
+        return {};
     }
 
     // 1. Fast path first: release Ctrl logically, double-click to select word under cursor, then safe Ctrl+C.

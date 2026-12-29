@@ -86,7 +86,8 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                         break;
                     }
                     g_ctrl_click_pending = false;
-                    if (g_trigger_hold.load() && !point_in_popup(pt)) {
+                    // Skip hold-lookup when modifier keys are held (e.g. Alt+drag or Ctrl+drag in editors)
+                    if (g_trigger_hold.load() && !ctrl_down && !alt_down && !point_in_popup(pt)) {
                         PostMessageW(g_target_hwnd, WM_APP_START_HOLD,
                                      static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
                     }

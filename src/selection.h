@@ -14,9 +14,15 @@ std::string get_foreground_process_name();
 // Checks whether the foreground app is in the user's blacklist
 bool is_foreground_blacklisted(const std::vector<std::string>& blacklist);
 
-// Extracts selected text (or word under cursor via UIA if no selection)
-// Uses UI Automation first (zero clipboard touch), falls back to safe Ctrl+C with restore.
-std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor = true);
+// Returns true if the current mouse cursor is the standard text I-beam cursor.
+bool is_text_cursor();
+
+// Returns true if the current mouse cursor indicates a non-text action (resize, hand, move, wait, crosshair).
+bool is_non_text_action_cursor();
+
+// Extracts selected text (or word under cursor via UIA if no selection).
+// When allow_ctrl_c is false, only silent read-only UIA selection is queried (no synthetic Ctrl+C).
+std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor = true, bool allow_ctrl_c = true);
 
 // Auto-selects and extracts the single word under cursor_pt (used by Ctrl + Left Click).
 std::string capture_word_at(POINT cursor_pt);

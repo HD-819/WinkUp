@@ -64,6 +64,7 @@ struct AppState {
     POINT hold_pt{0, 0};
     uint64_t hold_last_move_tick = 0;
     bool hold_triggered = false;
+    bool hold_saw_ibeam = false;
     std::atomic<uint64_t> lookup_seq{0};
     std::atomic<uint64_t> input_seq{0};
 
@@ -969,16 +970,17 @@ static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool
     }).detach();
 }
 
-static void trigger_lookup_at(POINT pt, bool verify_stable = false) {
+static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial_saw_ibeam = false) {
     if (g_app.paused || ocr::is_snipping()) return;
     if (selection::is_foreground_blacklisted(g_app.config.blacklist)) return;
 
     uint64_t seq = ++g_app.lookup_seq;
     AppConfig cfg_copy = g_app.config;
 
-    std::thread([pt, seq, cfg_copy, verify_stable]() {
+    std::thread([pt, seq, cfg_copy, verify_stable, initial_saw_ibeam]() {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         POINT anchor = pt;
+        bool saw_ibeam = initial_saw_ibeam || selection::is_text_cursor();
 
         if (verify_stable) {
             // Wait until LBUTTON is held steady for the dwell window before
@@ -993,6 +995,9 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false) {
                     CoUninitialize();
                     return;
                 }
+                if (!saw_ibeam && selection::is_text_cursor()) {
+                    saw_ibeam = true;
+                }
                 POINT cur{};
                 GetCursorPos(&cur);
                 int dx = cur.x - anchor.x;
@@ -1006,8 +1011,11 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false) {
             }
         }
 
-        // Capture selection once lookup is confirmed to start
-        std::string text = utf::normalize_pdf_text(selection::capture_text(anchor, true));
+        // In hold-to-lookup mode, only inject Ctrl+C when the cursor was a text I-beam
+        // during the press/drag/hold. In non-text controls (e.g. video timelines, canvases,
+        // sliders), skip synthetic Ctrl+C completely and only check read-only UIA selection.
+        bool allow_ctrl_c = !verify_stable || saw_ibeam;
+        std::string text = utf::normalize_pdf_text(selection::capture_text(anchor, !verify_stable || saw_ibeam, allow_ctrl_c));
         if (text.empty() || seq != g_app.lookup_seq.load()) {
             CoUninitialize();
             return;
@@ -1069,6 +1077,7 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_app.hold_pt = {static_cast<LONG>(wp), static_cast<LONG>(lp)};
             g_app.hold_last_move_tick = GetTickCount64();
             g_app.hold_triggered = false;
+            g_app.hold_saw_ibeam = selection::is_text_cursor();
             // Cheap 30ms poll: the mouse hook itself stays completely free of mouse-move work.
             SetTimer(hwnd, TIMER_HOLD, 30, nullptr);
             return 0;
@@ -1113,6 +1122,9 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     KillTimer(hwnd, TIMER_HOLD);
                     return 0;
                 }
+                if (!g_app.hold_saw_ibeam && selection::is_text_cursor()) {
+                    g_app.hold_saw_ibeam = true;
+                }
                 POINT cur{};
                 GetCursorPos(&cur);
                 uint64_t now = GetTickCount64();
@@ -1130,7 +1142,7 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (!g_app.hold_triggered && now - g_app.hold_last_move_tick >= 60) {
                     g_app.hold_triggered = true;
                     KillTimer(hwnd, TIMER_HOLD);
-                    trigger_lookup_at(g_app.hold_pt, true);
+                    trigger_lookup_at(g_app.hold_pt, true, g_app.hold_saw_ibeam);
                 }
             }
             return 0;
