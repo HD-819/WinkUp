@@ -1334,15 +1334,25 @@ DictEntryResult DictManager::query_online(const std::string& text, const AppConf
         + utf::url_encode(tl) + "&dt=t&dt=bd&q=" + utf::url_encode(text);
 
     uint64_t now_tick = GetTickCount64();
-    if (now_tick < g_online_down_until.load()) return r;
-
     std::string resp;
-    bool req_ok = http_request("GET", url, "", {}, resp);
+    bool req_ok = false;
+    if (now_tick >= g_online_down_until.load()) {
+        req_ok = http_request("GET", url, "", {}, resp);
+        if (!req_ok) {
+            g_online_down_until.store(now_tick + 15000);
+        } else {
+            g_online_down_until.store(0);
+        }
+    }
     if (!req_ok) {
-        g_online_down_until.store(now_tick + 30000);
+        // Fallback to MyMemory direct endpoint when Google GTX is unreachable
+        r.translation = query_mymemory(text);
+        if (!r.translation.empty()) {
+            r.dict_id = "online-cn-direct";
+            r.dict_name = "在线翻译";
+        }
         return r;
     }
-    g_online_down_until.store(0);
     if (req_ok) {
         try {
             auto j = json::parse(resp);
@@ -1446,7 +1456,14 @@ LookupResponse DictManager::lookup(const std::string& raw_query, const AppConfig
         resp.is_word = false;
     }
     resp.incognito = cfg.incognito_mode;
-    resp.in_vocab = storage_.is_in_vocab(resp.query);
+    VocabItem existing_vocab;
+    if (storage_.get_vocab_by_word(resp.query, existing_vocab)) {
+        resp.in_vocab = true;
+        resp.vocab_note = existing_vocab.note;
+        resp.vocab_folder_id = existing_vocab.folder_id;
+    } else {
+        resp.in_vocab = false;
+    }
 
     // 1. Check LRU cache
     const std::string cache_key = make_cache_key(resp.query, cfg);

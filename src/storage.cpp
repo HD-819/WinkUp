@@ -54,6 +54,13 @@ bool Storage::init(const std::string& db_path) {
             translation TEXT NOT NULL,
             source_dict TEXT DEFAULT '',
             note TEXT DEFAULT '',
+            folder_id INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS vocab_folders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            sort_order INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS history (
@@ -70,6 +77,8 @@ bool Storage::init(const std::string& db_path) {
 
     bool ok = exec_sql(schema);
     if (ok) {
+        // Migrate existing vocabulary tables that predate folder_id (ignore error if column already exists)
+        exec_sql("ALTER TABLE vocabulary ADD COLUMN folder_id INTEGER NOT NULL DEFAULT 0;");
         // Clean up any legacy meaningless punctuation/symbol-only history rows
         std::vector<int64_t> bad_ids;
         sqlite3_stmt* s = nullptr;
@@ -295,17 +304,47 @@ bool Storage::is_in_vocab(const std::string& word) {
     return found;
 }
 
+bool Storage::get_vocab_by_word(const std::string& word, VocabItem& out) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!db_) return false;
+    sqlite3_stmt* stmt = nullptr;
+    bool found = false;
+    const char* sql = "SELECT id, word, phonetic, translation, source_dict, note, folder_id, created_at FROM vocabulary WHERE word=? LIMIT 1;";
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(stmt, 1, word.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            auto col = [&](int idx) -> std::string {
+                const char* t = reinterpret_cast<const char*>(sqlite3_column_text(stmt, idx));
+                return t ? t : "";
+            };
+            out.id = sqlite3_column_int64(stmt, 0);
+            out.word = col(1);
+            out.phonetic = col(2);
+            out.translation = col(3);
+            out.source_dict = col(4);
+            out.note = col(5);
+            out.folder_id = sqlite3_column_int64(stmt, 6);
+            out.created_at = sqlite3_column_int64(stmt, 7);
+            found = true;
+        }
+        sqlite3_finalize(stmt);
+    }
+    return found;
+}
+
 int64_t Storage::add_vocab(const VocabItem& item) {
     std::lock_guard<std::mutex> lk(mu_);
     if (!db_) return 0;
     const char* sql = R"SQL(
-        INSERT INTO vocabulary(word, phonetic, translation, source_dict, note, created_at)
-        VALUES(?, ?, ?, ?, ?, ?)
+        INSERT INTO vocabulary(word, phonetic, translation, source_dict, note, folder_id, created_at)
+        VALUES(?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(word) DO UPDATE SET
-            phonetic=excluded.phonetic,
-            translation=excluded.translation,
-            source_dict=excluded.source_dict,
-            created_at=excluded.created_at;
+            phonetic = CASE WHEN excluded.phonetic != '' THEN excluded.phonetic ELSE vocabulary.phonetic END,
+            translation = CASE WHEN excluded.translation != '' THEN excluded.translation ELSE vocabulary.translation END,
+            source_dict = CASE WHEN excluded.source_dict != '' THEN excluded.source_dict ELSE vocabulary.source_dict END,
+            note = excluded.note,
+            folder_id = CASE WHEN excluded.folder_id > 0 THEN excluded.folder_id ELSE vocabulary.folder_id END,
+            created_at = excluded.created_at;
     )SQL";
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) return 0;
@@ -314,13 +353,151 @@ int64_t Storage::add_vocab(const VocabItem& item) {
     sqlite3_bind_text(stmt, 3, item.translation.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 4, item.source_dict.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 5, item.note.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(stmt, 6, item.created_at > 0 ? item.created_at : utf::now_unix());
+    sqlite3_bind_int64(stmt, 6, item.folder_id);
+    sqlite3_bind_int64(stmt, 7, item.created_at > 0 ? item.created_at : utf::now_unix());
     int64_t id = 0;
     if (sqlite3_step(stmt) == SQLITE_DONE) {
         id = sqlite3_last_insert_rowid(db_);
     }
     sqlite3_finalize(stmt);
     return id;
+}
+
+bool Storage::update_vocab_note_by_id(int64_t id, const std::string& note) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!db_) return false;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, "UPDATE vocabulary SET note=? WHERE id=?;", -1, &stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_text(stmt, 1, note.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt, 2, id);
+    bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+    sqlite3_finalize(stmt);
+    return ok;
+}
+
+bool Storage::move_vocab_to_folder(int64_t id, int64_t folder_id) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!db_) return false;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, "UPDATE vocabulary SET folder_id=? WHERE id=?;", -1, &stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(stmt, 1, folder_id);
+    sqlite3_bind_int64(stmt, 2, id);
+    bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+    sqlite3_finalize(stmt);
+    return ok;
+}
+
+std::vector<VocabFolder> Storage::list_vocab_folders() {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::vector<VocabFolder> out;
+    if (!db_) return out;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT id, name, sort_order, created_at FROM vocab_folders ORDER BY sort_order ASC, id ASC;", -1, &stmt, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            VocabFolder f;
+            f.id = sqlite3_column_int64(stmt, 0);
+            const char* n = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+            f.name = n ? n : "";
+            f.sort_order = sqlite3_column_int(stmt, 2);
+            f.created_at = sqlite3_column_int64(stmt, 3);
+            out.push_back(std::move(f));
+        }
+        sqlite3_finalize(stmt);
+    }
+    return out;
+}
+
+int64_t Storage::create_vocab_folder(const std::string& name) {
+    std::string clean = utf::trim(name);
+    if (clean.empty()) return 0;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!db_) return 0;
+    int max_ord = 0;
+    sqlite3_stmt* s = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT COALESCE(MAX(sort_order), 0) FROM vocab_folders;", -1, &s, nullptr) == SQLITE_OK) {
+        if (sqlite3_step(s) == SQLITE_ROW) max_ord = sqlite3_column_int(s, 0);
+        sqlite3_finalize(s);
+    }
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, "INSERT INTO vocab_folders(name, sort_order, created_at) VALUES(?, ?, ?);", -1, &stmt, nullptr) != SQLITE_OK) return 0;
+    sqlite3_bind_text(stmt, 1, clean.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt, 2, max_ord + 10);
+    sqlite3_bind_int64(stmt, 3, utf::now_unix());
+    int64_t id = 0;
+    if (sqlite3_step(stmt) == SQLITE_DONE) id = sqlite3_last_insert_rowid(db_);
+    sqlite3_finalize(stmt);
+    return id;
+}
+
+bool Storage::rename_vocab_folder(int64_t id, const std::string& new_name) {
+    std::string clean = utf::trim(new_name);
+    if (clean.empty() || id <= 0) return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!db_) return false;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, "UPDATE vocab_folders SET name=? WHERE id=?;", -1, &stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_text(stmt, 1, clean.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt, 2, id);
+    bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+    sqlite3_finalize(stmt);
+    return ok;
+}
+
+bool Storage::delete_vocab_folder(int64_t id) {
+    if (id <= 0) return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!db_) return false;
+    exec_sql("BEGIN TRANSACTION;");
+    sqlite3_stmt* s1 = nullptr;
+    if (sqlite3_prepare_v2(db_, "UPDATE vocabulary SET folder_id=0 WHERE folder_id=?;", -1, &s1, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int64(s1, 1, id);
+        sqlite3_step(s1);
+        sqlite3_finalize(s1);
+    }
+    sqlite3_stmt* s2 = nullptr;
+    bool ok = false;
+    if (sqlite3_prepare_v2(db_, "DELETE FROM vocab_folders WHERE id=?;", -1, &s2, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int64(s2, 1, id);
+        ok = (sqlite3_step(s2) == SQLITE_DONE);
+        sqlite3_finalize(s2);
+    }
+    exec_sql("COMMIT;");
+    return ok;
+}
+
+bool Storage::move_vocab_folder(int64_t id, int direction) {
+    if (id <= 0 || direction == 0) return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!db_) return false;
+    std::vector<std::pair<int64_t, int>> rows;
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT id, sort_order FROM vocab_folders ORDER BY sort_order ASC, id ASC;", -1, &stmt, nullptr) == SQLITE_OK) {
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            rows.push_back({sqlite3_column_int64(stmt, 0), sqlite3_column_int(stmt, 1)});
+        }
+        sqlite3_finalize(stmt);
+    }
+    int idx = -1;
+    for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+        if (rows[i].first == id) { idx = i; break; }
+    }
+    int swap_idx = idx + (direction < 0 ? -1 : 1);
+    if (idx < 0 || swap_idx < 0 || swap_idx >= static_cast<int>(rows.size())) return false;
+
+    std::swap(rows[idx], rows[swap_idx]);
+    exec_sql("BEGIN TRANSACTION;");
+    sqlite3_stmt* upd = nullptr;
+    if (sqlite3_prepare_v2(db_, "UPDATE vocab_folders SET sort_order=? WHERE id=?;", -1, &upd, nullptr) == SQLITE_OK) {
+        for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+            sqlite3_reset(upd);
+            sqlite3_bind_int(upd, 1, (i + 1) * 10);
+            sqlite3_bind_int64(upd, 2, rows[i].first);
+            sqlite3_step(upd);
+        }
+        sqlite3_finalize(upd);
+    }
+    exec_sql("COMMIT;");
+    return true;
 }
 
 bool Storage::remove_vocab_by_word(const std::string& word) {
@@ -352,8 +529,8 @@ std::vector<VocabItem> Storage::list_vocab(const std::string& filter, int limit)
 
     sqlite3_stmt* stmt = nullptr;
     std::string sql = filter.empty()
-        ? "SELECT id, word, phonetic, translation, source_dict, note, created_at FROM vocabulary ORDER BY created_at DESC LIMIT ?;"
-        : "SELECT id, word, phonetic, translation, source_dict, note, created_at FROM vocabulary WHERE word LIKE ? OR translation LIKE ? ORDER BY created_at DESC LIMIT ?;";
+        ? "SELECT id, word, phonetic, translation, source_dict, note, folder_id, created_at FROM vocabulary ORDER BY created_at DESC LIMIT ?;"
+        : "SELECT id, word, phonetic, translation, source_dict, note, folder_id, created_at FROM vocabulary WHERE word LIKE ? OR translation LIKE ? OR note LIKE ? ORDER BY created_at DESC LIMIT ?;";
 
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
         if (filter.empty()) {
@@ -362,7 +539,8 @@ std::vector<VocabItem> Storage::list_vocab(const std::string& filter, int limit)
             std::string pat = "%" + filter + "%";
             sqlite3_bind_text(stmt, 1, pat.c_str(), -1, SQLITE_TRANSIENT);
             sqlite3_bind_text(stmt, 2, pat.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int(stmt, 3, limit);
+            sqlite3_bind_text(stmt, 3, pat.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int(stmt, 4, limit);
         }
         while (sqlite3_step(stmt) == SQLITE_ROW) {
             VocabItem v;
@@ -376,7 +554,8 @@ std::vector<VocabItem> Storage::list_vocab(const std::string& filter, int limit)
             v.translation = col(3);
             v.source_dict = col(4);
             v.note = col(5);
-            v.created_at = sqlite3_column_int64(stmt, 6);
+            v.folder_id = sqlite3_column_int64(stmt, 6);
+            v.created_at = sqlite3_column_int64(stmt, 7);
             out.push_back(std::move(v));
         }
         sqlite3_finalize(stmt);
@@ -399,11 +578,12 @@ static std::string csv_escape(const std::string& s) {
 std::string Storage::export_vocab_csv() {
     auto items = list_vocab("", 10000);
     std::ostringstream oss;
-    oss << "\xEF\xBB\xBF" << "Word,Phonetic,Translation,Source\n";
+    oss << "\xEF\xBB\xBF" << "Word,Phonetic,Translation,Note,Source\n";
     for (const auto& v : items) {
         oss << csv_escape(v.word) << ","
             << csv_escape(v.phonetic) << ","
             << csv_escape(v.translation) << ","
+            << csv_escape(v.note) << ","
             << csv_escape(v.source_dict) << "\n";
     }
     return oss.str();
@@ -416,8 +596,12 @@ std::string Storage::export_vocab_anki_tsv() {
         std::string trans = v.translation;
         std::replace(trans.begin(), trans.end(), '\n', ' ');
         std::replace(trans.begin(), trans.end(), '\t', ' ');
+        std::string note = v.note;
+        std::replace(note.begin(), note.end(), '\n', ' ');
+        std::replace(note.begin(), note.end(), '\t', ' ');
         oss << v.word << "\t"
-            << (v.phonetic.empty() ? "" : "[" + v.phonetic + "] ") << trans << "\n";
+            << (v.phonetic.empty() ? "" : "[" + v.phonetic + "] ") << trans
+            << (note.empty() ? "" : " | 备注: " + note) << "\n";
     }
     return oss.str();
 }

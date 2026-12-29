@@ -498,6 +498,142 @@
   }
 
   /* ===== Footer Micro Bar ===== */
+  .tts-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .tts-menu {
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 0;
+    width: 214px;
+    max-height: calc(100vh - 44px);
+    overflow-y: auto;
+    padding: 4px;
+    border-radius: 10px;
+    background: var(--solid-bg);
+    border: 1px solid var(--outer-border);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+    z-index: 30;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px;
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+    pointer-events: none;
+    transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .tts-menu::-webkit-scrollbar { width: 4px; }
+  .tts-menu::-webkit-scrollbar-thumb { background: var(--pill-hover); border-radius: 99px; }
+  .tts-menu.open {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+  }
+  .tts-opt {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    font-size: calc(10.5px * var(--fs-ui));
+    padding: 5px 8px;
+    border-radius: 6px;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .tts-opt:hover { background: var(--pill-hover); }
+  .tts-opt.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+  .note-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    padding: 0 11px;
+    border-top: 0 solid transparent;
+    background: var(--pill-bg);
+    transform: translateY(4px);
+    transition: max-height 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+                opacity 0.22s ease,
+                padding 0.24s ease,
+                transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .note-bar.open {
+    max-height: 185px;
+    opacity: 1;
+    padding: 8px 11px;
+    border-top: 1px solid var(--divider);
+    transform: translateY(0);
+  }
+  .note-input {
+    width: 100%;
+    min-height: 78px;
+    padding: 6px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.78);
+    color: var(--text);
+    font-family: inherit;
+    font-size: calc(11.5px * var(--fs-ui));
+    line-height: 1.5;
+    resize: vertical;
+    outline: none;
+  }
+  :root[data-theme="dark"] .note-input {
+    background: rgba(30, 30, 38, 0.85);
+    color: var(--text);
+  }
+  .note-input:focus { border-color: var(--accent); }
+  .note-bar-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .note-hint {
+    font-size: calc(9.8px * var(--fs-ui));
+    color: var(--text-muted);
+  }
+  .note-bar-btns {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .note-cancel-btn {
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 1px solid var(--divider);
+    background: transparent;
+    color: var(--text-sec);
+    font-family: inherit;
+    font-size: calc(10.5px * var(--fs-ui));
+    cursor: pointer;
+  }
+  .note-cancel-btn:hover { background: var(--pill-hover); color: var(--text); }
+  .note-save-btn {
+    height: 24px;
+    padding: 0 11px;
+    border-radius: 6px;
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    font-family: inherit;
+    font-size: calc(10.5px * var(--fs-ui));
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .note-save-btn:hover { filter: brightness(1.08); }
+
   .footer {
     display: flex;
     align-items: center;
@@ -543,7 +679,10 @@
         <button class="icon-btn" id="speakBtn" title="播放读音" style="display:none;width:22px;height:22px;">
           <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
         </button>
-        <button class="tab" id="ttsSwitchBtn" title="点击热切换读音源（美音/英音/百度/Google/离线）" style="display:none;padding:1px 6px;font-size:calc(9.5px * var(--fs-ui));">美</button>
+        <span class="tts-wrap" id="ttsWrap" style="display:none;">
+          <button class="tab" id="ttsSwitchBtn" title="点击展开选择读音提供商" style="padding:1px 6px;font-size:calc(9.5px * var(--fs-ui));">自动 ▾</button>
+          <div class="tts-menu" id="ttsMenu"></div>
+        </span>
       </div>
       <div class="win-actions">
         <button class="icon-btn" id="pinBtn" title="固定窗口（固定后可拖动）">
@@ -564,8 +703,21 @@
   <div class="detail-section" id="detailSection">
     <div class="dict-bar" id="dictBar" style="display:none;">
       <div class="tabs" id="tabs"></div>
+      <button class="tab" id="onlineLookupBtn" style="display:none;flex-shrink:0;" title="使用在线翻译引擎补充查询">在线查询</button>
     </div>
     <div class="detail-group" id="detailBody"></div>
+  </div>
+
+  <!-- Inline Note Editor (shown with smooth expand animation when clicking "添加备注") -->
+  <div class="note-bar" id="noteBar">
+    <textarea class="note-input" id="noteInput" rows="4" placeholder="添加备注（填写后自动存入生词本）…" autocomplete="off"></textarea>
+    <div class="note-bar-foot">
+      <span class="note-hint">Ctrl + Enter 保存 · Esc 取消</span>
+      <div class="note-bar-btns">
+        <button class="note-cancel-btn" id="noteCancelBtn">取消</button>
+        <button class="note-save-btn" id="noteSaveBtn">保存</button>
+      </div>
+    </div>
   </div>
 
   <!-- Footer Micro Bar -->
@@ -574,6 +726,10 @@
       <button class="pill-btn" id="vocabBtn" title="添加至生词本 / 移出生词本">
         <svg viewBox="0 0 24 24" id="vocabSvg"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
         <span id="vocabLabel">添加至生词本</span>
+      </button>
+      <button class="pill-btn" id="noteBtn" title="为当前词条添加备注（填写后自动存入生词本）">
+        <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        <span id="noteLabel">添加备注</span>
       </button>
       <button class="pill-btn" id="noHistoryBtn" title="不计入历史（本次抹除；右键切换全局无痕）">
         <svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
@@ -703,9 +859,14 @@ function resizeToFit() {
     detEl.style.maxHeight = maxDetH + 'px';
     detH = Math.min(maxDetH, Math.ceil(barH + bodyH + padV));
   }
+  const noteBarEl = document.getElementById('noteBar');
+  const noteOpen = noteBarEl && noteBarEl.classList.contains('open');
+  const noteH = noteOpen ? Math.max(noteBarEl.scrollHeight, 124) : 0;
   const footH = document.querySelector('.footer').offsetHeight;
-  const total = topH + lineH + detH + footH + 6;
-  const h = Math.min(maxCardH, Math.max(96, Math.ceil(total)));
+  const total = topH + lineH + detH + noteH + footH + 6;
+  const ttsOpen = document.getElementById('ttsMenu').classList.contains('open');
+  const minH = ttsOpen ? 208 : 96;
+  const h = Math.min(maxCardH, Math.max(minH, Math.ceil(total)));
   post({ action: 'resize', width: desiredWidth(), height: h });
 }
 
@@ -753,7 +914,8 @@ function renderEntry() {
   if (!currentData || !currentData.entries || currentData.entries.length === 0) {
     phoneticText.style.display = 'none';
     speakBtn.style.display = 'none';
-    document.getElementById('ttsSwitchBtn').style.display = 'none';
+    document.getElementById('ttsWrap').style.display = 'none';
+    document.getElementById('ttsMenu').classList.remove('open');
     hairline.style.display = 'none';
     detailSection.style.display = 'none';
 
@@ -793,7 +955,7 @@ function renderEntry() {
 
   const e = currentData.entries[activeTabIdx] || currentData.entries[0];
   const allowTts = customStyle.show_tts !== false;
-  document.getElementById('ttsSwitchBtn').style.display = allowTts ? 'inline-flex' : 'none';
+  document.getElementById('ttsWrap').style.display = allowTts ? 'inline-flex' : 'none';
   updateTtsChip();
 
   // Sentence / paragraph mode: keep the full translation unified below the hairline
@@ -999,6 +1161,7 @@ function renderResult(data) {
 
   const dictBar = document.getElementById('dictBar');
   const tabsEl = document.getElementById('tabs');
+  const onlineBtn = document.getElementById('onlineLookupBtn');
   tabsEl.innerHTML = '';
   if (data.entries && data.entries.length > 0) {
     dictBar.style.display = 'flex';
@@ -1013,11 +1176,29 @@ function renderResult(data) {
       };
       tabsEl.appendChild(btn);
     });
+    const hasOnline = data.entries.some(e => e.is_online);
+    if (!hasOnline) {
+      onlineBtn.style.display = 'inline-flex';
+      onlineBtn.disabled = false;
+      onlineBtn.textContent = '在线查询';
+      onlineBtn.onclick = () => {
+        onlineBtn.disabled = true;
+        onlineBtn.textContent = '查询中…';
+        post({ action: 'confirm_online_lookup', query: data.query });
+      };
+    } else {
+      onlineBtn.style.display = 'none';
+    }
   } else {
     dictBar.style.display = 'none';
+    onlineBtn.style.display = 'none';
   }
 
   updateVocabButton(!!data.in_vocab);
+  updateNoteButton(data.vocab_note || '');
+  if (!isUpdate) {
+    document.getElementById('noteBar').classList.remove('open');
+  }
   updateNoHistoryButton(historySkipped, !!data.incognito);
   renderEntry();
   // Content stays hidden until the native window reaches its final geometry and posts {type:'reveal'}
@@ -1030,6 +1211,15 @@ function updateVocabButton(saved) {
   btn.classList.toggle('active', saved);
   lbl.textContent = saved ? '已加生词本' : '添加至生词本';
   svg.style.fill = saved ? 'currentColor' : 'none';
+}
+
+function updateNoteButton(note) {
+  const btn = document.getElementById('noteBtn');
+  const lbl = document.getElementById('noteLabel');
+  const has = !!(note && note.trim());
+  btn.classList.toggle('active', has);
+  lbl.textContent = has ? '已备注' : '添加备注';
+  btn.title = has ? ('备注：' + note + '（点击编辑）') : '为当前词条添加备注（填写后自动存入生词本）';
 }
 
 function updateNoHistoryButton(skipped, globalIncognito) {
@@ -1106,7 +1296,30 @@ function updateTtsChip() {
   currentTtsSource = src;
   const item = TTS_CYCLE.find(x => x.id === src) || TTS_CYCLE[0];
   const el = document.getElementById('ttsSwitchBtn');
-  if (el) el.textContent = item.chip;
+  if (el) el.textContent = item.chip + ' ▾';
+  renderTtsMenu();
+}
+
+function renderTtsMenu() {
+  const menu = document.getElementById('ttsMenu');
+  if (!menu) return;
+  menu.innerHTML = '';
+  TTS_CYCLE.forEach(item => {
+    const opt = document.createElement('button');
+    opt.className = 'tts-opt' + (item.id === currentTtsSource ? ' active' : '');
+    opt.innerHTML = `<span>${item.chip}</span>${item.id === currentTtsSource ? '<span>✓</span>' : ''}`;
+    opt.onclick = (ev) => {
+      ev.stopPropagation();
+      currentTtsSource = item.id;
+      if (currentData) currentData.tts_source = item.id;
+      menu.classList.remove('open');
+      updateTtsChip();
+      resizeToFit();
+      post({ action: 'set_tts_source', source: item.id });
+      if (currentData && currentData.query) playPronunciation(currentData.query);
+    };
+    menu.appendChild(opt);
+  });
 }
 
 function detectTtsLang(text) {
@@ -1228,21 +1441,74 @@ document.getElementById('speakBtn').onclick = () => {
   playPronunciation(currentData.query);
 };
 
-document.getElementById('ttsSwitchBtn').onclick = () => {
-  const curIdx = TTS_CYCLE.findIndex(x => x.id === currentTtsSource);
-  const next = TTS_CYCLE[(curIdx + 1) % TTS_CYCLE.length];
-  currentTtsSource = next.id;
-  if (currentData) currentData.tts_source = next.id;
-  updateTtsChip();
-  post({ action: 'set_tts_source', source: next.id });
-  if (currentData && currentData.query) playPronunciation(currentData.query);
+document.getElementById('ttsSwitchBtn').onclick = (ev) => {
+  ev.stopPropagation();
+  renderTtsMenu();
+  const menu = document.getElementById('ttsMenu');
+  const willOpen = !menu.classList.contains('open');
+  menu.classList.toggle('open', willOpen);
+  if (willOpen) {
+    // Keep menu horizontally within card bounds
+    const rect = document.getElementById('ttsWrap').getBoundingClientRect();
+    const cardW = document.getElementById('card').offsetWidth || 372;
+    menu.style.left = (rect.left + 220 > cardW) ? Math.max(-rect.left + 8, cardW - rect.left - 222) + 'px' : '0px';
+  }
+  resizeToFit();
 };
+
+document.addEventListener('click', (ev) => {
+  if (!ev.target.closest('#ttsWrap')) {
+    const menu = document.getElementById('ttsMenu');
+    if (menu.classList.contains('open')) {
+      menu.classList.remove('open');
+      resizeToFit();
+    }
+  }
+});
+
+let vocabConfirmArmed = false;
+let vocabConfirmTimer = null;
+let noteDelConfirmArmed = false;
+let noteDelConfirmTimer = null;
+
+function disarmInlineConfirms() {
+  vocabConfirmArmed = false;
+  clearTimeout(vocabConfirmTimer);
+  noteDelConfirmArmed = false;
+  clearTimeout(noteDelConfirmTimer);
+  const sb = document.getElementById('noteSaveBtn');
+  if (sb) { sb.textContent = '保存'; sb.style.background = ''; }
+}
 
 document.getElementById('vocabBtn').onclick = () => {
   if (!currentData || !currentData.query) return;
   const e = (currentData.entries && currentData.entries[activeTabIdx]) || {};
+  // Removing an existing vocab item requires a second tap confirmation
+  if (currentData.in_vocab && !vocabConfirmArmed) {
+    vocabConfirmArmed = true;
+    const btn = document.getElementById('vocabBtn');
+    const lbl = document.getElementById('vocabLabel');
+    btn.classList.remove('active');
+    btn.classList.add('ignored');
+    lbl.textContent = '确认移出？';
+    clearTimeout(vocabConfirmTimer);
+    vocabConfirmTimer = setTimeout(() => {
+      vocabConfirmArmed = false;
+      btn.classList.remove('ignored');
+      updateVocabButton(!!(currentData && currentData.in_vocab));
+    }, 3000);
+    return;
+  }
+  vocabConfirmArmed = false;
+  clearTimeout(vocabConfirmTimer);
+  document.getElementById('vocabBtn').classList.remove('ignored');
+
   const next = !currentData.in_vocab;
   currentData.in_vocab = next;
+  if (!next) {
+    currentData.vocab_note = '';
+    updateNoteButton('');
+  }
   updateVocabButton(next);
   post({
     action: 'toggle_vocab',
@@ -1250,9 +1516,81 @@ document.getElementById('vocabBtn').onclick = () => {
     word: currentData.query,
     phonetic: e.phonetic || '',
     translation: e.translation || e.definition || '',
-    source_dict: e.dict_name || ''
+    source_dict: e.dict_name || '',
+    note: currentData.vocab_note || ''
   });
 };
+
+function submitPopupNote() {
+  if (!currentData || !currentData.query) return;
+  const input = document.getElementById('noteInput');
+  const note = (input.value || '').trim();
+  // Clearing an existing non-empty note requires a second click confirmation
+  if (!note && currentData.vocab_note && !noteDelConfirmArmed) {
+    noteDelConfirmArmed = true;
+    const sb = document.getElementById('noteSaveBtn');
+    sb.textContent = '确认删备注？';
+    sb.style.background = 'var(--danger)';
+    clearTimeout(noteDelConfirmTimer);
+    noteDelConfirmTimer = setTimeout(() => {
+      noteDelConfirmArmed = false;
+      sb.textContent = '保存';
+      sb.style.background = '';
+    }, 3000);
+    return;
+  }
+  disarmInlineConfirms();
+
+  const e = (currentData.entries && currentData.entries[activeTabIdx]) || {};
+  currentData.vocab_note = note;
+  if (note) {
+    currentData.in_vocab = true;
+    updateVocabButton(true);
+  }
+  updateNoteButton(note);
+  post({
+    action: 'save_vocab_note',
+    word: currentData.query,
+    phonetic: e.phonetic || '',
+    translation: e.translation || e.definition || '',
+    source_dict: e.dict_name || '',
+    note
+  });
+  document.getElementById('noteBar').classList.remove('open');
+  resizeToFit();
+}
+
+function closeNoteBar() {
+  disarmInlineConfirms();
+  document.getElementById('noteBar').classList.remove('open');
+  resizeToFit();
+}
+
+document.getElementById('noteBtn').onclick = () => {
+  if (!currentData || !currentData.query) return;
+  const bar = document.getElementById('noteBar');
+  const opening = !bar.classList.contains('open');
+  bar.classList.toggle('open', opening);
+  if (opening) {
+    const input = document.getElementById('noteInput');
+    input.value = currentData.vocab_note || '';
+    post({ action: 'focus_input' });
+    setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 40);
+  }
+  resizeToFit();
+  setTimeout(resizeToFit, 260);
+};
+
+document.getElementById('noteCancelBtn').onclick = closeNoteBar;
+document.getElementById('noteSaveBtn').onclick = submitPopupNote;
+document.getElementById('noteInput').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && !ev.isComposing) {
+    ev.preventDefault();
+    submitPopupNote();
+  } else if (ev.key === 'Escape') {
+    closeNoteBar();
+  }
+});
 
 document.getElementById('noHistoryBtn').onclick = () => {
   if (!currentData || historySkipped) return;
@@ -1295,6 +1633,8 @@ if (window.chrome && window.chrome.webview) {
       document.getElementById('card').classList.add('visible');
     } else if (msg.type === 'reset_anim') {
       stopPronunciation();
+      document.getElementById('ttsMenu').classList.remove('open');
+      document.getElementById('noteBar').classList.remove('open');
       document.getElementById('card').classList.remove('visible');
     }
   });

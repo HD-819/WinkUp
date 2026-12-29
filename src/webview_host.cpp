@@ -678,6 +678,12 @@ void WebViewWindow::show_and_focus() {
     SetForegroundWindow(hwnd_);
 }
 
+void WebViewWindow::focus_for_input() {
+    if (!hwnd_) return;
+    SetForegroundWindow(hwnd_);
+    if (controller_) controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+}
+
 void WebViewWindow::begin_drag() {
     if (!hwnd_) return;
     ReleaseCapture();

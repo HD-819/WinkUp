@@ -38,6 +38,7 @@ public:
     void resize_popup(int width, int height);
     void hide();
     void show_and_focus();
+    void focus_for_input();
     void apply_backdrop(bool dark, bool acrylic);
     void begin_drag();
 

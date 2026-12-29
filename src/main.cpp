@@ -157,6 +157,8 @@ static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool p
         {"entries", entries},
         {"history_id", r.history_id},
         {"in_vocab", r.in_vocab},
+        {"vocab_note", r.vocab_note},
+        {"vocab_folder_id", r.vocab_folder_id},
         {"incognito", r.incognito},
         {"pending_online", pending_online},
         {"theme", cfg.theme},
@@ -197,7 +199,8 @@ static void open_console_window();
 
 static void send_console_full_state() {
     if (!g_app.console_win.is_created()) return;
-    auto vocab = g_app.storage.list_vocab("", 300);
+    auto vocab = g_app.storage.list_vocab("", 500);
+    auto folders = g_app.storage.list_vocab_folders();
     auto hist  = g_app.storage.list_history("", 20, 0);
     int hist_total = g_app.storage.count_history("");
 
@@ -206,7 +209,15 @@ static void send_console_full_state() {
         v_arr.push_back({
             {"id", v.id}, {"word", v.word}, {"phonetic", v.phonetic},
             {"translation", v.translation}, {"source_dict", v.source_dict},
+            {"note", v.note}, {"folder_id", v.folder_id},
             {"created_at", v.created_at}
+        });
+    }
+    json f_arr = json::array();
+    for (const auto& f : folders) {
+        f_arr.push_back({
+            {"id", f.id}, {"name", f.name}, {"sort_order", f.sort_order},
+            {"created_at", f.created_at}
         });
     }
     json h_arr = json::array();
@@ -224,6 +235,7 @@ static void send_console_full_state() {
         {"catalog", catalog_to_json(g_app.dict_mgr->get_catalog())},
         {"ocr_installed", ocr::is_installed()},
         {"vocab", v_arr},
+        {"vocab_folders", f_arr},
         {"history", h_arr},
         {"history_total", hist_total}
     };
@@ -269,10 +281,35 @@ static void handle_popup_message(const std::string& raw) {
                     v.phonetic = j.value("phonetic", "");
                     v.translation = j.value("translation", "");
                     v.source_dict = j.value("source_dict", "");
+                    v.note = j.value("note", "");
                     v.created_at = utf::now_unix();
                     g_app.storage.add_vocab(v);
                 } else {
                     g_app.storage.remove_vocab_by_word(word);
+                }
+                send_console_full_state();
+            }
+        } else if (action == "focus_input") {
+            g_app.popup_win.focus_for_input();
+        } else if (action == "save_vocab_note") {
+            std::string word = utf::trim(j.value("word", ""));
+            std::string note = utf::trim(j.value("note", ""));
+            if (!word.empty()) {
+                if (!note.empty()) {
+                    // Non-empty note automatically saves/updates the word in vocabulary book
+                    VocabItem v;
+                    v.word = word;
+                    v.phonetic = j.value("phonetic", "");
+                    v.translation = j.value("translation", "");
+                    v.source_dict = j.value("source_dict", "");
+                    v.note = note;
+                    v.created_at = utf::now_unix();
+                    g_app.storage.add_vocab(v);
+                } else {
+                    VocabItem existing;
+                    if (g_app.storage.get_vocab_by_word(word, existing)) {
+                        g_app.storage.update_vocab_note_by_id(existing.id, "");
+                    }
                 }
                 send_console_full_state();
             }
@@ -295,7 +332,7 @@ static void handle_popup_message(const std::string& raw) {
             if (!q.empty()) {
                 POINT pt{};
                 GetCursorPos(&pt);
-                trigger_lookup_with_text(q, pt, /*force_online=*/true);
+                trigger_lookup_with_text(q, pt, /*force_online=*/true, /*reuse_open_popup=*/true);
             }
         }
     } catch (...) {}
@@ -441,6 +478,10 @@ static void handle_console_message(const std::string& raw) {
                 uint64_t seq = ++g_app.input_seq;
                 AppConfig cfg_copy = g_app.config;
                 if (cfg_copy.privacy_mode) cfg_copy.incognito_mode = true;
+                if (force_online) {
+                    cfg_copy.online_fallback = true;
+                    cfg_copy.preferred_source = "online";
+                }
                 std::thread([q, seq, cfg_copy, force_online]() {
                     bool pending = false;
                     auto resp = g_app.dict_mgr->lookup(q, cfg_copy, !cfg_copy.incognito_mode, &pending);
@@ -511,6 +552,33 @@ static void handle_console_message(const std::string& raw) {
         } else if (action == "remove_vocab") {
             g_app.storage.remove_vocab_by_id(j.value("id", int64_t(0)));
             send_console_full_state();
+        } else if (action == "update_vocab_note") {
+            g_app.storage.update_vocab_note_by_id(j.value("id", int64_t(0)), utf::trim(j.value("note", "")));
+            send_console_full_state();
+        } else if (action == "move_vocab_to_folder") {
+            g_app.storage.move_vocab_to_folder(j.value("id", int64_t(0)), j.value("folder_id", int64_t(0)));
+            send_console_full_state();
+        } else if (action == "create_vocab_folder") {
+            std::string name = utf::trim(j.value("name", ""));
+            int64_t fid = g_app.storage.create_vocab_folder(name);
+            send_console_full_state();
+            if (fid <= 0 && !name.empty()) {
+                json toast = {{"type", "toast"}, {"ok", false}, {"message", "文件夹名称已存在或无效"}};
+                g_app.console_win.post_json(dump_json(toast));
+            }
+        } else if (action == "rename_vocab_folder") {
+            bool ok = g_app.storage.rename_vocab_folder(j.value("id", int64_t(0)), utf::trim(j.value("name", "")));
+            send_console_full_state();
+            if (!ok) {
+                json toast = {{"type", "toast"}, {"ok", false}, {"message", "重命名失败：名称可能重复"}};
+                g_app.console_win.post_json(dump_json(toast));
+            }
+        } else if (action == "delete_vocab_folder") {
+            g_app.storage.delete_vocab_folder(j.value("id", int64_t(0)));
+            send_console_full_state();
+        } else if (action == "move_vocab_folder") {
+            g_app.storage.move_vocab_folder(j.value("id", int64_t(0)), j.value("direction", 0));
+            send_console_full_state();
         } else if (action == "export_vocab") {
             std::string fmt = j.value("format", "csv");
             wchar_t file_buf[MAX_PATH] = {};
@@ -570,6 +638,10 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
                                 AppConfig cfg_copy, bool force_online, bool show_loading_first,
                                 bool reuse_open_popup = false) {
     if (cfg_copy.privacy_mode) cfg_copy.incognito_mode = true;
+    if (force_online) {
+        cfg_copy.online_fallback = true;
+        cfg_copy.preferred_source = "online";
+    }
 
     if (show_loading_first) {
         LookupResponse loading_resp;
@@ -603,19 +675,22 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
         return;
     }
 
-    const bool waiting_pure_online = resp.entries.empty() && pending_online;
+    const bool will_run_phase2 = pending_online && (force_online || !cfg_copy.privacy_mode);
+    const bool waiting_pure_online = resp.entries.empty() && will_run_phase2;
     auto phase1_time = std::chrono::steady_clock::now();
 
-    if (!force_online) {
+    // Always emit Phase 1 if not force_online OR if Phase 2 will not run (e.g. LRU cache hit),
+    // otherwise the popup would stay on "正在请求在线翻译…".
+    if (!force_online || !will_run_phase2) {
         {
             std::lock_guard<std::mutex> lk(g_app.pending_mu);
-            g_app.pending_popup_json = dump_json(lookup_to_json(resp, cfg_copy, pending_online, false));
+            g_app.pending_popup_json = dump_json(lookup_to_json(resp, cfg_copy, will_run_phase2, false));
         }
         PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
     }
 
-    // Phase 2: fetch online translation / bilingual examples (skip automatic online examples in privacy mode unless confirmed)
-    if (pending_online && (force_online || !cfg_copy.privacy_mode)) {
+    // Phase 2: fetch online translation / bilingual examples
+    if (will_run_phase2) {
         auto full = g_app.dict_mgr->complete_online_lookup(resp, cfg_copy, !cfg_copy.incognito_mode);
         if (seq != g_app.lookup_seq.load()) return;
         if (waiting_pure_online && !force_online) {

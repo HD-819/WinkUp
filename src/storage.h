@@ -38,14 +38,23 @@ public:
     bool set_dict_priority(const std::string& id, int priority);
     bool remove_installed_dict(const std::string& id);
 
-    // Vocabulary book
+    // Vocabulary book & custom folders
     bool is_in_vocab(const std::string& word);
+    bool get_vocab_by_word(const std::string& word, VocabItem& out);
     int64_t add_vocab(const VocabItem& item);
+    bool update_vocab_note_by_id(int64_t id, const std::string& note);
+    bool move_vocab_to_folder(int64_t id, int64_t folder_id);
     bool remove_vocab_by_word(const std::string& word);
     bool remove_vocab_by_id(int64_t id);
     std::vector<VocabItem> list_vocab(const std::string& filter = "", int limit = 500);
     std::string export_vocab_csv();
     std::string export_vocab_anki_tsv();
+
+    std::vector<VocabFolder> list_vocab_folders();
+    int64_t create_vocab_folder(const std::string& name);
+    bool rename_vocab_folder(int64_t id, const std::string& new_name);
+    bool delete_vocab_folder(int64_t id);
+    bool move_vocab_folder(int64_t id, int direction); // -1 = up, +1 = down
 
     // History (paginated + full search)
     int64_t add_history(const HistoryItem& item);

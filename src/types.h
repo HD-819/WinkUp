@@ -89,9 +89,18 @@ struct LookupResponse {
     std::vector<DictEntryResult> entries;
     int64_t history_id = 0;    // 0 if incognito or not saved
     bool in_vocab = false;
+    std::string vocab_note;    // existing note if word is already in vocabulary
+    int64_t vocab_folder_id = 0;
     bool incognito = false;
     bool pending_online = false; // online translation / examples still loading in the background
     std::string error;
+};
+
+struct VocabFolder {
+    int64_t id = 0;
+    std::string name;
+    int sort_order = 0;
+    int64_t created_at = 0;
 };
 
 struct VocabItem {
@@ -101,6 +110,7 @@ struct VocabItem {
     std::string translation;
     std::string source_dict;
     std::string note;
+    int64_t folder_id = 0;     // 0 = uncategorized
     int64_t created_at = 0;
 };
 
