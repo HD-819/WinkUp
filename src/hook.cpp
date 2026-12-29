@@ -1,4 +1,5 @@
 #include "hook.h"
+#include "ocr.h"
 #include <atomic>
 #include <cmath>
 
@@ -65,12 +66,20 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
 
             switch (wParam) {
                 case WM_LBUTTONDOWN: {
+                    if (ocr::is_snipping()) {
+                        g_lbutton_down = false;
+                        g_rbutton_down = false;
+                        g_ctrl_click_pending = false;
+                        break;
+                    }
                     if (is_popup_showing() && !g_popup_pinned.load() && !point_in_popup(pt)) {
                         PostMessageW(g_target_hwnd, WM_APP_DISMISS_POPUP, 0, 0);
                     }
                     g_lbutton_down = true;
                     // Left + Right mouse buttons simultaneously trigger screenshot OCR
                     if (g_ocr_chord_enabled.load() && g_rbutton_down) {
+                        g_lbutton_down = false;
+                        g_rbutton_down = false;
                         g_ctrl_click_pending = false;
                         PostMessageW(g_target_hwnd, WM_APP_CANCEL_HOLD, 0, 0);
                         PostMessageW(g_target_hwnd, WM_APP_OCR_TRIGGER, 0, 0);
@@ -94,8 +103,16 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                     break;
                 }
                 case WM_RBUTTONDOWN: {
+                    if (ocr::is_snipping()) {
+                        g_lbutton_down = false;
+                        g_rbutton_down = false;
+                        break;
+                    }
                     g_rbutton_down = true;
                     if (g_ocr_chord_enabled.load() && g_lbutton_down) {
+                        g_lbutton_down = false;
+                        g_rbutton_down = false;
+                        g_ctrl_click_pending = false;
                         PostMessageW(g_target_hwnd, WM_APP_CANCEL_HOLD, 0, 0);
                         PostMessageW(g_target_hwnd, WM_APP_OCR_TRIGGER, 0, 0);
                         return 1; // swallow stray context menu on chord trigger

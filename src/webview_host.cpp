@@ -173,8 +173,8 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 // Safety fallback if no resize message arrived within 120ms
                 KillTimer(hwnd_, 98);
-                if (pending_noanim_show_) {
-                    pending_noanim_show_ = false;
+                if (pending_noanim_show_.load()) {
+                    pending_noanim_show_.store(false);
                     SetWindowPos(hwnd_, HWND_TOPMOST, pending_x_, pending_y_, pending_w_, pending_h_,
                                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     sync_bounds();
@@ -184,8 +184,8 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     reveal_sent_ = true;
                     post_json("{\"type\":\"reveal\"}");
-                } else if (awaiting_bloom_) {
-                    awaiting_bloom_ = false;
+                } else if (awaiting_bloom_.load()) {
+                    awaiting_bloom_.store(false);
                     SetWindowPos(hwnd_, HWND_TOPMOST, anim_start_x_, anim_start_y_, anim_start_w_, anim_start_h_,
                                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     if (controller_) {
@@ -512,13 +512,17 @@ void WebViewWindow::stop_vsync_bloom() {
 }
 
 void WebViewWindow::show_popup_near(POINT pt, int logical_w, int logical_h, bool animate) {
-    if (!hwnd_) return;
+    if (!hwnd_ || !IsWindow(hwnd_)) return;
     stop_vsync_bloom();
     last_anchor_ = pt;
-    awaiting_bloom_ = false;
-    pending_noanim_show_ = false;
+    awaiting_bloom_.store(false);
+    pending_noanim_show_.store(false);
     reveal_sent_ = false;
     KillTimer(hwnd_, 98);
+
+    // Wake WebView2 renderer immediately (critical when Console is closed and popup is the
+    // sole WebView2 controller in the process, preventing Chromium occluded-tab throttling).
+    if (controller_) controller_->put_IsVisible(TRUE);
 
     double s = dpi_scale();
     int w = static_cast<int>(logical_w * s);
@@ -549,11 +553,17 @@ void WebViewWindow::show_popup_near(POINT pt, int logical_w, int logical_h, bool
     if (y + h > wa.bottom - pad) y = wa.bottom - h - pad;
 
     if (!animate) {
-        pending_noanim_show_ = true;
+        // Instant show (Geek Mode / animations disabled): show immediately without hiding
+        // WebView2 so layout & resize measurements complete immediately even when Console is closed.
+        pending_noanim_show_.store(true);
         pending_x_ = x; pending_y_ = y; pending_w_ = w; pending_h_ = h;
-        if (controller_) controller_->put_IsVisible(FALSE);
-        ShowWindow(hwnd_, SW_HIDE);
-        SetTimer(hwnd_, 98, 150, nullptr);
+        anim_target_x_ = x; anim_target_y_ = y; anim_target_w_ = w; anim_target_h_ = h;
+        SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        sync_bounds();
+        if (controller_) controller_->NotifyParentWindowPositionChanged();
+        reveal_sent_ = true;
+        post_json("{\"type\":\"reveal\"}");
+        SetTimer(hwnd_, 98, 120, nullptr);
         return;
     }
 
@@ -564,15 +574,15 @@ void WebViewWindow::show_popup_near(POINT pt, int logical_w, int logical_h, bool
     int seed_x = pt.x - seed_w / 2;
     int seed_y = pt.y - seed_h / 2;
 
-    awaiting_bloom_ = true;
+    awaiting_bloom_.store(true);
     anim_start_x_ = seed_x; anim_start_y_ = seed_y; anim_start_w_ = seed_w; anim_start_h_ = seed_h;
     anim_target_x_ = x;     anim_target_y_ = y;     anim_target_w_ = w;     anim_target_h_ = h;
     SetTimer(hwnd_, 98, 120, nullptr);
 }
 
 void WebViewWindow::resize_popup(int logical_w, int logical_h) {
-    if (!hwnd_) return;
-    if (!IsWindowVisible(hwnd_) && !pending_noanim_show_ && !awaiting_bloom_) return;
+    if (!hwnd_ || !IsWindow(hwnd_)) return;
+    if (!IsWindowVisible(hwnd_) && !pending_noanim_show_.load() && !awaiting_bloom_.load()) return;
 
     double s = dpi_scale();
     int w = static_cast<int>(logical_w * s);
@@ -599,10 +609,10 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
     if (y < wa.top + pad) y = wa.top + pad;
     if (y + h > wa.bottom - pad) y = wa.bottom - h - pad;
 
-    if (pending_noanim_show_) {
-        pending_noanim_show_ = false;
+    if (pending_noanim_show_.load()) {
+        pending_noanim_show_.store(false);
         KillTimer(hwnd_, 98);
-        awaiting_bloom_ = false;
+        awaiting_bloom_.store(false);
         anim_target_x_ = x; anim_target_y_ = y; anim_target_w_ = w; anim_target_h_ = h;
         SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         sync_bounds();
@@ -615,8 +625,8 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
         return;
     }
 
-    if (awaiting_bloom_) {
-        awaiting_bloom_ = false;
+    if (awaiting_bloom_.load()) {
+        awaiting_bloom_.store(false);
         KillTimer(hwnd_, 98);
         stop_vsync_bloom();
         // Expand from the cursor point to the pre-locked side and final size
@@ -677,8 +687,8 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
 }
 
 void WebViewWindow::hide() {
-    awaiting_bloom_ = false;
-    pending_noanim_show_ = false;
+    awaiting_bloom_.store(false);
+    pending_noanim_show_.store(false);
     reveal_sent_ = false;
     stop_vsync_bloom();
     if (hwnd_) KillTimer(hwnd_, 98);

@@ -290,6 +290,7 @@ static void handle_popup_message(const std::string& raw) {
         if (action == "ready") {
             g_app.popup_win.mark_page_ready();
         } else if (action == "close") {
+            ++g_app.lookup_seq;
             g_app.popup_pinned = false;
             g_app.popup_win.hide();
             sync_popup_hook_state();
@@ -974,7 +975,8 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
             std::lock_guard<std::mutex> lk(g_app.pending_mu);
             g_app.pending_popup_json = dump_json(lookup_to_json(full, cfg_copy, false, false));
         }
-        PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE, 0, 0);
+        PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE,
+                     static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
     }
 }
 
@@ -1265,6 +1267,7 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
         case WM_APP_DISMISS_POPUP:
             if (!g_app.popup_pinned) {
+                ++g_app.lookup_seq;
                 g_app.popup_win.hide();
                 sync_popup_hook_state();
             }
@@ -1296,12 +1299,26 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
 
         case WM_APP_LOOKUP_UPDATE: {
+            POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
             std::string payload;
             {
                 std::lock_guard<std::mutex> lk(g_app.pending_mu);
                 payload = g_app.pending_popup_json;
             }
-            if (!payload.empty() && g_app.popup_win.is_active()) {
+            if (!payload.empty()) {
+                if (!g_app.popup_win.is_active()) {
+                    // If the popup was closed or suspended while an async lookup/OCR was running,
+                    // reopen it at the anchor point instead of dropping the result silently.
+                    if (pt.x != 0 || pt.y != 0) {
+                        ensure_popup_created();
+                        int init_w = g_app.config.geek_mode ? 344 : 372;
+                        int init_h = g_app.config.geek_mode ? 200 : 280;
+                        bool anim = g_app.config.animations_enabled && !g_app.config.geek_mode;
+                        g_app.popup_win.show_popup_near(pt, init_w, init_h, anim);
+                    } else {
+                        return 0;
+                    }
+                }
                 g_app.popup_win.post_json(payload);
                 sync_popup_hook_state();
                 if (g_app.console_win.is_created()) {

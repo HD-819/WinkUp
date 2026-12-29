@@ -28,9 +28,12 @@ public:
     void destroy();
 
     HWND hwnd() const { return hwnd_; }
-    bool is_created() const { return hwnd_ != nullptr; }
-    bool is_visible() const { return hwnd_ && IsWindowVisible(hwnd_); }
-    bool is_active() const { return hwnd_ && (IsWindowVisible(hwnd_) || awaiting_bloom_ || pending_noanim_show_); }
+    bool is_created() const { return hwnd_ != nullptr && IsWindow(hwnd_) != FALSE; }
+    bool is_visible() const { return hwnd_ && IsWindow(hwnd_) && IsWindowVisible(hwnd_); }
+    bool is_active() const {
+        return hwnd_ && IsWindow(hwnd_) &&
+               (IsWindowVisible(hwnd_) || awaiting_bloom_.load() || pending_noanim_show_.load());
+    }
 
     void post_json(const std::string& json_str);
     void mark_page_ready();
@@ -56,8 +59,8 @@ private:
     bool dark_ = false;
     bool acrylic_ = true;
     bool ready_ = false;
-    bool awaiting_bloom_ = false;
-    bool pending_noanim_show_ = false;
+    std::atomic<bool> awaiting_bloom_{false};
+    std::atomic<bool> pending_noanim_show_{false};
     bool reveal_sent_ = false;
     bool open_above_ = true;
     std::atomic<bool> animating_{false};

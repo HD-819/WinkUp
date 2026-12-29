@@ -659,14 +659,27 @@ struct SnipState {
 };
 
 static std::atomic<bool> g_snipping{false};
+static std::atomic<HWND> g_snip_hwnd{nullptr};
 static SnipState* g_snip = nullptr;
 
 bool is_snipping() {
-    return g_snipping.load();
+    if (!g_snipping.load()) return false;
+    // Lock-free self-heal if the overlay HWND was destroyed externally
+    HWND h = g_snip_hwnd.load();
+    if (h && !IsWindow(h)) {
+        g_snip_hwnd.store(nullptr);
+        g_snipping.store(false);
+        return false;
+    }
+    return true;
 }
 
 static void cleanup_snip() {
-    if (!g_snip) return;
+    g_snip_hwnd.store(nullptr);
+    if (!g_snip) {
+        g_snipping.store(false);
+        return;
+    }
     if (g_snip->screen_bmp) DeleteObject(g_snip->screen_bmp);
     if (g_snip->dim_bmp) DeleteObject(g_snip->dim_bmp);
     delete g_snip;
@@ -828,11 +841,14 @@ static LRESULT CALLBACK snip_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         case WM_RBUTTONDOWN:
+        case WM_CANCELMODE:
+            if (g_snip && g_snip->dragging) ReleaseCapture();
             DestroyWindow(hwnd);
             cleanup_snip();
             return 0;
         case WM_KEYDOWN:
             if (wp == VK_ESCAPE) {
+                if (g_snip && g_snip->dragging) ReleaseCapture();
                 DestroyWindow(hwnd);
                 cleanup_snip();
             }
@@ -896,9 +912,19 @@ bool start_snip(HINSTANCE hInst,
         cleanup_snip();
         return false;
     }
+    g_snip_hwnd.store(g_snip->hwnd);
 
+    // Reliably promote the snip overlay to the foreground even when the Console is closed
+    // (background processes cannot steal focus via bare SetForegroundWindow alone).
+    HWND fg = GetForegroundWindow();
+    DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    DWORD cur_tid = GetCurrentThreadId();
+    bool attached = (fg_tid != 0 && fg_tid != cur_tid) && AttachThreadInput(fg_tid, cur_tid, TRUE);
+    SetWindowPos(g_snip->hwnd, HWND_TOPMOST, vx, vy, vw, vh, SWP_SHOWWINDOW);
+    BringWindowToTop(g_snip->hwnd);
     SetForegroundWindow(g_snip->hwnd);
     SetFocus(g_snip->hwnd);
+    if (attached) AttachThreadInput(fg_tid, cur_tid, FALSE);
     return true;
 }
 
