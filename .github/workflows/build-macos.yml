@@ -60,7 +60,7 @@ jobs:
 
           ICONSET="build_macos/AppIcon.iconset"
           mkdir -p "$ICONSET"
-          SRC_PNG="assets/winkup-icon.png"
+          SRC_PNG="ui/winkup-icon.png"
           for sz in 16 32 128 256 512; do
             sips -z $sz $sz "$SRC_PNG" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
             sz2=$((sz * 2))
