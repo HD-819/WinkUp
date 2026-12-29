@@ -803,9 +803,9 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn" id="toggleIncognitoBtn" title="开启后本次会话不记录查询历史">无痕模式：关</button>
             <button class="btn" id="togglePrivacyBtn" title="在无痕基础上，本地词典未命中时先询问，点击确认后才发送至在线服务器">隐私模式：关</button>
-            <button class="btn" id="toggleGeekBtn" title="极简模式：仅显示词头、音标与核心释义，关闭毛玻璃与动画并跳过例句联网，降低内存与 GPU 占用">极客模式：关</button>
+            <button class="btn" id="toggleGeekBtn" title="极客模式：保留完整释义与例句，隐藏冗余按钮与装饰，关闭毛玻璃与动画以降低 GPU 与内存占用">极客模式：关</button>
           </div>
-          <span style="font-size:12px;color:var(--text-sec);" id="privacyHintText">隐私模式未命中不自动联网 · 极客模式仅显核心释义并降低占用</span>
+          <span style="font-size:12px;color:var(--text-sec);" id="privacyHintText">隐私模式未命中不自动联网 · 极客模式保留完整释义并精简界面降低占用</span>
         </div>
       </div>
       <div id="translateResult"></div>
@@ -1770,7 +1770,7 @@ document.getElementById('toggleGeekBtn').onclick = () => {
   const c = state.config || {};
   const next = !c.geek_mode;
   post({ action: 'set_geek_mode', enabled: next });
-  showToast(next ? '极客模式已开启：仅显核心释义，已关闭动画与毛玻璃以降低占用' : '极客模式已关闭：恢复完整卡片显示');
+  showToast(next ? '极客模式已开启：保留完整释义，已精简界面并关闭动画与毛玻璃' : '极客模式已关闭：恢复完整界面显示');
 };
 
 document.getElementById('translateInput').addEventListener('keydown', (e) => {
@@ -3024,7 +3024,7 @@ const EN_DICT = {
   '隐私模式：开': 'Privacy: On',
   '极客模式：关': 'Geek Mode: Off',
   '极客模式：开': 'Geek Mode: On',
-  '隐私模式未命中不自动联网 · 极客模式仅显核心释义并降低占用': 'Privacy blocks auto-upload · Geek Mode shows core sense only with lower overhead',
+  '隐私模式未命中不自动联网 · 极客模式保留完整释义并精简界面降低占用': 'Privacy blocks auto-upload · Geek Mode keeps full definitions with minimal UI & lower overhead',
   '隐私模式开启后，未命中本地词典时绝不自动联网发送文本': 'In Privacy Mode, unmatched queries are never sent online without your click',
   '开始输入翻译': 'Start Translating',
   '支持英译中与中译英': 'EN <-> ZH Bidirectional',

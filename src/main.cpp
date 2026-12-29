@@ -149,14 +149,10 @@ static json catalog_to_json(const std::vector<DictCatalogItem>& list) {
 
 static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool pending_online = false, bool privacy_confirm = false) {
     json entries = json::array();
-    size_t max_entries = cfg.geek_mode ? 1 : r.entries.size();
-    for (size_t i = 0; i < r.entries.size() && i < max_entries; ++i) {
-        const auto& e = r.entries[i];
+    for (const auto& e : r.entries) {
         json exs = json::array();
-        if (!cfg.geek_mode) {
-            for (const auto& ex : e.examples) {
-                exs.push_back({{"en", ex.en}, {"zh", ex.zh}});
-            }
+        for (const auto& ex : e.examples) {
+            exs.push_back({{"en", ex.en}, {"zh", ex.zh}});
         }
         entries.push_back({
             {"dict_id", e.dict_id},
@@ -164,10 +160,10 @@ static json lookup_to_json(const LookupResponse& r, const AppConfig& cfg, bool p
             {"word", e.word},
             {"phonetic", e.phonetic},
             {"translation", e.translation},
-            {"definition", (cfg.geek_mode && !e.translation.empty()) ? std::string() : e.definition},
+            {"definition", e.definition},
             {"pos", e.pos},
             {"tag", cfg.geek_mode ? std::string() : e.tag},
-            {"exchange", cfg.geek_mode ? std::string() : e.exchange},
+            {"exchange", e.exchange},
             {"examples", exs},
             {"is_online", e.is_online}
         });
@@ -935,11 +931,6 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
         return;
     }
 
-    // In Geek Mode, skip Phase-2 online bilingual examples when local dicts already matched
-    if (cfg_copy.geek_mode && !resp.entries.empty() && !force_online) {
-        pending_online = false;
-    }
-
     const bool will_run_phase2 = pending_online && (force_online || !cfg_copy.privacy_mode);
     const bool waiting_pure_online = resp.entries.empty() && will_run_phase2;
     auto phase1_time = std::chrono::steady_clock::now();
@@ -1289,8 +1280,8 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (!payload.empty()) {
                 ensure_popup_created();
                 if (!g_app.popup_pinned || !g_app.popup_win.is_visible()) {
-                    int init_w = g_app.config.geek_mode ? 308 : 372;
-                    int init_h = g_app.config.geek_mode ? 96 : 280;
+                    int init_w = g_app.config.geek_mode ? 344 : 372;
+                    int init_h = g_app.config.geek_mode ? 200 : 280;
                     bool anim = g_app.config.animations_enabled && !g_app.config.geek_mode;
                     g_app.popup_win.show_popup_near(pt, init_w, init_h, anim);
                 }
