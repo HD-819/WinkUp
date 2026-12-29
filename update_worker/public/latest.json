@@ -1,7 +1,7 @@
 {
-    "version":  "1.3.7",
+    "version":  "1.3.8",
     "released_at":  "2026-12-29",
-    "notes":  "v1.3.7 更新：移除选词高亮黄框；针对 ARM64 笔记本大幅优化查词响应速度（Ctrl+左键改为直通双击取词避开跨进程 UIA 慢代理、本地 SQLite 词典改用持久热连接池、移除在线翻译 1 秒人为硬等），点词翻译显著提速。",
+    "notes":  "v1.3.8 更新：底层全面加速首次查词响应——离线词典启用 256MB SQLite mmap 零拷贝映射并在启动后后台预热 B-Tree 索引；网络层改用持久 WinHTTP HTTP/2 Keep-Alive 会话池并提前完成 DNS + TLS 握手预热；弹窗预热字体字形缓存。",
     "download_url":  "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
-    "sha256":  "e7141420243136e9843ef633537359ac172dfb74e723c484ddc7dd979afd4dc8"
+    "sha256":  "9bd084cf05ea1a005e574a63b38ea6ff1364b3821511d8a7abe5a351cfffca1e"
 }

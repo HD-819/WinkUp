@@ -41,6 +41,8 @@ public:
 
     void clear_cache();
     void close_open_dbs();
+    // Pre-opens enabled SQLite dicts with mmap & warms up TLS connection pool off the UI thread
+    void warm_up(const AppConfig& cfg);
 
 private:
     void init_builtin_catalog();
@@ -71,6 +73,7 @@ private:
     std::mutex mu_;
     std::mutex db_mu_;
     std::unordered_map<std::string, sqlite3*> open_dbs_;
+    void* http_session_ = nullptr; // persistent HINTERNET session for TLS/Keep-Alive reuse
     std::vector<DictCatalogItem> catalog_;
 
     // Lightweight LRU cache (max 64 entries)

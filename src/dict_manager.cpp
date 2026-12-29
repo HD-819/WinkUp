@@ -28,10 +28,45 @@ static bool is_mostly_cjk(const std::string& text) {
 
 DictManager::DictManager(Storage& storage) : storage_(storage) {
     init_builtin_catalog();
+    HINTERNET hs = WinHttpOpen(L"WinkUp/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (hs) {
+        WinHttpSetTimeouts(hs, 1200, 1500, 1500, 4000);
+        DWORD proto = WINHTTP_PROTOCOL_FLAG_HTTP2;
+        WinHttpSetOption(hs, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &proto, sizeof(proto));
+        http_session_ = hs;
+    }
 }
 
 DictManager::~DictManager() {
     close_open_dbs();
+    if (http_session_) {
+        WinHttpCloseHandle(static_cast<HINTERNET>(http_session_));
+        http_session_ = nullptr;
+    }
+}
+
+void DictManager::warm_up(const AppConfig& cfg) {
+    std::thread([this, cfg]() {
+        // 1. Pre-open all enabled local SQLite dicts with mmap & touch B-Tree index root
+        auto dicts = storage_.list_installed_dicts();
+        for (const auto& d : dicts) {
+            if (!d.enabled) continue;
+            DictEntryResult dummy;
+            query_single_sqlite(d, "the", dummy);
+        }
+        // 2. Pre-warm DNS + TLS 1.3 handshake for online translation when not in privacy mode
+        if (!cfg.privacy_mode && cfg.online_fallback) {
+            std::string pre_url = "https://api.mymemory.translated.net/";
+            if (cfg.online_engine == "youdao_free") pre_url = "https://dict.youdao.com/";
+            else if (cfg.online_engine == "google") pre_url = "https://translate.googleapis.com/";
+            else if (!cfg.api_endpoint.empty() && cfg.online_engine != "bing" && cfg.online_engine != "mymemory") {
+                pre_url = cfg.api_endpoint;
+            }
+            std::string resp;
+            http_request("HEAD", pre_url, "", {}, resp);
+        }
+    }).detach();
 }
 
 void DictManager::close_open_dbs() {
@@ -817,20 +852,24 @@ bool DictManager::http_request(const std::string& method, const std::string& url
     bool is_https = true;
     if (!parse_url(url, host, path, port, is_https)) return false;
 
-    HINTERNET hSession = WinHttpOpen(L"WinkUp/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return false;
-    // Tight timeouts: online helpers must never stall a lookup for many seconds
-    WinHttpSetTimeouts(hSession, 1200, 1500, 1500, 4000);
+    HINTERNET hSession = static_cast<HINTERNET>(http_session_);
+    bool temp_session = false;
+    if (!hSession) {
+        hSession = WinHttpOpen(L"WinkUp/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!hSession) return false;
+        WinHttpSetTimeouts(hSession, 1200, 1500, 1500, 4000);
+        temp_session = true;
+    }
 
     HINTERNET hConnect = WinHttpConnect(hSession, host.c_str(), port, 0);
-    if (!hConnect) { WinHttpCloseHandle(hSession); return false; }
+    if (!hConnect) { if (temp_session) WinHttpCloseHandle(hSession); return false; }
 
     DWORD flags = is_https ? WINHTTP_FLAG_SECURE : 0;
     std::wstring wmethod = utf::to_wide(method);
     HINTERNET hReq = WinHttpOpenRequest(hConnect, wmethod.c_str(), path.c_str(), nullptr,
                                         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
-    if (!hReq) { WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false; }
+    if (!hReq) { WinHttpCloseHandle(hConnect); if (temp_session) WinHttpCloseHandle(hSession); return false; }
 
     for (const auto& h : headers) {
         WinHttpAddRequestHeaders(hReq, h.c_str(), static_cast<DWORD>(h.size()), WINHTTP_ADDREQ_FLAG_ADD);
@@ -862,7 +901,7 @@ bool DictManager::http_request(const std::string& method, const std::string& url
 
     WinHttpCloseHandle(hReq);
     WinHttpCloseHandle(hConnect);
-    WinHttpCloseHandle(hSession);
+    if (temp_session) WinHttpCloseHandle(hSession);
     return ok;
 }
 
@@ -1084,6 +1123,8 @@ bool DictManager::query_single_sqlite(const Storage::InstalledDictMeta& meta, co
             if (db) sqlite3_close(db);
             return false;
         }
+        // Enable 256MB memory-mapped I/O & in-memory page cache for sub-millisecond cold/warm lookups
+        sqlite3_exec(db, "PRAGMA mmap_size = 268435456; PRAGMA cache_size = -8000; PRAGMA temp_store = MEMORY;", nullptr, nullptr, nullptr);
         open_dbs_[meta.file_path] = db;
     }
 

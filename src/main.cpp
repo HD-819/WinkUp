@@ -1431,8 +1431,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     SetTimer(g_app.msg_hwnd, TIMER_HOOK_WATCHDOG, 15000, nullptr);
     sync_popup_hook_state();
 
-    // Warm up UI Automation off the UI thread when not in Ultra-Light mode
+    // Warm up local SQLite dicts (mmap + index root), WinHTTP TLS pool, and UIA off the UI thread
     if (!g_app.config.ultra_light_mode) {
+        g_app.dict_mgr->warm_up(g_app.config);
         selection::warm_up();
     }
 

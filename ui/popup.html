@@ -1736,6 +1736,10 @@ if (window.chrome && window.chrome.webview) {
       document.getElementById('card').classList.remove('visible');
     }
   });
+  // Pre-warm English/Chinese font glyph caches so the first popup renders without font-load stutter
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.catch(() => {});
+  }
   post({ action: 'ready' });
 }
 </script>
