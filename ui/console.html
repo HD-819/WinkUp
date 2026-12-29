@@ -803,8 +803,9 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn" id="toggleIncognitoBtn" title="开启后本次会话不记录查询历史">无痕模式：关</button>
             <button class="btn" id="togglePrivacyBtn" title="在无痕基础上，本地词典未命中时先询问，点击确认后才发送至在线服务器">隐私模式：关</button>
+            <button class="btn" id="toggleUltraLightBtn" title="待机时自动释放弹窗 WebView2 与缓存，仅保留约 3MB 原生钩子保活（首次呼出略慢约 0.3 秒）">超轻量模式：关</button>
           </div>
-          <span style="font-size:12px;color:var(--text-sec);" id="privacyHintText">隐私模式开启后，未命中本地词典时绝不自动联网发送文本</span>
+          <span style="font-size:12px;color:var(--text-sec);" id="privacyHintText">隐私模式未命中不自动联网 · 超轻量模式待机自动释放大部分内存</span>
         </div>
       </div>
       <div id="translateResult"></div>
@@ -1753,6 +1754,13 @@ document.getElementById('togglePrivacyBtn').onclick = () => {
   post({ action: 'set_privacy_flags', incognito_mode: nextPriv ? true : !!c.incognito_mode, privacy_mode: nextPriv });
 };
 
+document.getElementById('toggleUltraLightBtn').onclick = () => {
+  const c = state.config || {};
+  const next = !c.ultra_light_mode;
+  post({ action: 'set_ultra_light_mode', enabled: next });
+  showToast(next ? '超轻量模式已开启：待机将自动释放弹窗 WebView2 与缓存' : '超轻量模式已关闭：恢复常驻秒开');
+};
+
 document.getElementById('translateInput').addEventListener('keydown', (e) => {
   const enterSends = (state.config && state.config.enter_to_translate !== false);
   if (e.key === 'Enter' && !e.isComposing) {
@@ -2422,10 +2430,15 @@ function renderConfig() {
   syncEnterPrompt();
   const incBtn = document.getElementById('toggleIncognitoBtn');
   const privBtn = document.getElementById('togglePrivacyBtn');
+  const ulBtn = document.getElementById('toggleUltraLightBtn');
   incBtn.textContent = '无痕模式：' + (c.incognito_mode ? '开' : '关');
   incBtn.classList.toggle('primary', !!c.incognito_mode);
   privBtn.textContent = '隐私模式：' + (c.privacy_mode ? '开' : '关');
   privBtn.classList.toggle('primary', !!c.privacy_mode);
+  if (ulBtn) {
+    ulBtn.textContent = '超轻量模式：' + (c.ultra_light_mode ? '开' : '关');
+    ulBtn.classList.toggle('primary', !!c.ultra_light_mode);
+  }
 
   loadPersonalizeFromConfig(c.popup_style_json);
 
@@ -2773,6 +2786,7 @@ document.getElementById('saveCfgBtn').onclick = () => {
       ocr_api_key: document.getElementById('cfg_ocr_api_key').value.trim(),
       privacy_mode: !!(state.config && state.config.privacy_mode),
       enter_to_translate: document.getElementById('enterTranslateChk').checked,
+      ultra_light_mode: !!(state.config && state.config.ultra_light_mode),
       popup_style_json: JSON.stringify(collectPersonalizeStyle()),
       incognito_mode: document.getElementById('cfg_incognito').checked,
       ui_lang: document.getElementById('cfg_ui_lang').value,
@@ -2994,6 +3008,9 @@ const EN_DICT = {
   '无痕模式：开': 'Incognito: On',
   '隐私模式：关': 'Privacy: Off',
   '隐私模式：开': 'Privacy: On',
+  '超轻量模式：关': 'Ultra-Light: Off',
+  '超轻量模式：开': 'Ultra-Light: On',
+  '隐私模式未命中不自动联网 · 超轻量模式待机自动释放大部分内存': 'Privacy blocks auto-upload · Ultra-Light releases WebView2 & cache while idle',
   '隐私模式开启后，未命中本地词典时绝不自动联网发送文本': 'In Privacy Mode, unmatched queries are never sent online without your click',
   '开始输入翻译': 'Start Translating',
   '支持英译中与中译英': 'EN <-> ZH Bidirectional',
