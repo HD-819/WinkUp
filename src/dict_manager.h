@@ -13,6 +13,7 @@ public:
     using ProgressCallback = std::function<void(const std::string& dict_id, int progress, const std::string& status, bool done, bool ok)>;
 
     explicit DictManager(Storage& storage);
+    ~DictManager();
 
     // Returns merged catalog (built-in + custom imported) with install/download state
     std::vector<DictCatalogItem> get_catalog();
@@ -39,6 +40,7 @@ public:
                                           bool record_history = true);
 
     void clear_cache();
+    void close_open_dbs();
 
 private:
     void init_builtin_catalog();
@@ -67,6 +69,8 @@ private:
 
     Storage& storage_;
     std::mutex mu_;
+    std::mutex db_mu_;
+    std::unordered_map<std::string, sqlite3*> open_dbs_;
     std::vector<DictCatalogItem> catalog_;
 
     // Lightweight LRU cache (max 64 entries)

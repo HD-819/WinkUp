@@ -1,7 +1,7 @@
 {
-    "version":  "1.3.6",
+    "version":  "1.3.7",
     "released_at":  "2026-12-29",
-    "notes":  "v1.3.6 更新：大幅降低 Ctrl + 左键取词延迟；新增类 Look Up 的原生抗锯齿圆角选词高亮框（鼠标穿透、关窗同步消失），并支持在「个性化」页自定义高亮框颜色与实时预览。",
+    "notes":  "v1.3.7 更新：移除选词高亮黄框；针对 ARM64 笔记本大幅优化查词响应速度（Ctrl+左键改为直通双击取词避开跨进程 UIA 慢代理、本地 SQLite 词典改用持久热连接池、移除在线翻译 1 秒人为硬等），点词翻译显著提速。",
     "download_url":  "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
-    "sha256":  "477606afde0d8e36400a826e7facc65ce0147bcfcab6467d344b2d4e16bfe915"
+    "sha256":  "e7141420243136e9843ef633537359ac172dfb74e723c484ddc7dd979afd4dc8"
 }

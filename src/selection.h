@@ -19,8 +19,7 @@ bool is_foreground_blacklisted(const std::vector<std::string>& blacklist);
 std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor = true);
 
 // Auto-selects and extracts the single word under cursor_pt (used by Ctrl + Left Click).
-// Optionally outputs the word's bounding screen rect in out_rect (with out_has_rect = true).
-std::string capture_word_at(POINT cursor_pt, RECT* out_rect = nullptr, bool* out_has_rect = nullptr);
+std::string capture_word_at(POINT cursor_pt);
 
 // Pre-initializes UI Automation on a background thread so the first lookup doesn't pay cold-start cost.
 void warm_up();

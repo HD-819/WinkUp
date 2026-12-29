@@ -22,7 +22,6 @@
 #include "webview_host.h"
 #include "ocr.h"
 #include "updater.h"
-#include "highlight.h"
 #include "resource.h"
 #include "../third_party/json/json.hpp"
 
@@ -36,7 +35,6 @@ constexpr UINT WM_APP_LOOKUP_UPDATE   = WM_APP + 204;
 constexpr UINT WM_APP_UPDATE_RESULT   = WM_APP + 205;
 constexpr UINT WM_APP_UPDATE_PROGRESS = WM_APP + 206;
 constexpr UINT WM_APP_INSTALLED_APPS  = WM_APP + 207;
-constexpr UINT WM_APP_SHOW_HIGHLIGHT  = WM_APP + 208;
 constexpr UINT_PTR TIMER_HOLD          = 1;
 constexpr UINT_PTR TIMER_IDLE_RELEASE  = 2;
 constexpr UINT_PTR TIMER_HOOK_WATCHDOG = 3;
@@ -77,21 +75,8 @@ struct AppState {
     std::string pending_update_prog_json;
     std::string pending_apps_json;
     std::string cached_apps_json;
-    RECT pending_hl_rect{0, 0, 0, 0};
-    std::string pending_hl_color = "#ffdf5d";
     std::atomic<bool> update_busy{false};
 };
-
-static std::string extract_highlight_color(const AppConfig& cfg) {
-    if (!cfg.popup_style_json.empty()) {
-        try {
-            auto j = json::parse(cfg.popup_style_json);
-            std::string c = j.value("highlight_color", "");
-            if (c.size() == 7 && c[0] == '#') return c;
-        } catch (...) {}
-    }
-    return "#ffdf5d";
-}
 
 static AppState g_app;
 
@@ -310,7 +295,6 @@ static void handle_popup_message(const std::string& raw) {
         } else if (action == "close") {
             g_app.popup_pinned = false;
             g_app.popup_win.hide();
-            highlight::hide();
             sync_popup_hook_state();
             schedule_ultra_light_release();
         } else if (action == "resize") {
@@ -982,8 +966,8 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
             while (seq == g_app.lookup_seq.load()) {
                 auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - phase1_time).count();
-                if (elapsed >= 1000) break;
-                std::this_thread::sleep_for(std::chrono::milliseconds(40));
+                if (elapsed >= 180) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
             }
             if (seq != g_app.lookup_seq.load()) return;
         }
@@ -1197,18 +1181,8 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             AppConfig cfg_copy = g_app.config;
             std::thread([pt, seq, cfg_copy]() {
                 CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-                RECT word_rect{};
-                bool has_rect = false;
-                std::string word = utf::normalize_pdf_text(selection::capture_word_at(pt, &word_rect, &has_rect));
+                std::string word = utf::normalize_pdf_text(selection::capture_word_at(pt));
                 if (!word.empty() && seq == g_app.lookup_seq.load()) {
-                    if (has_rect) {
-                        {
-                            std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                            g_app.pending_hl_rect = word_rect;
-                            g_app.pending_hl_color = extract_highlight_color(cfg_copy);
-                        }
-                        PostMessageW(g_app.msg_hwnd, WM_APP_SHOW_HIGHLIGHT, 0, 0);
-                    }
                     run_lookup_pipeline(word, pt, seq, cfg_copy, false, true);
                 }
                 CoUninitialize();
@@ -1216,22 +1190,9 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
 
-        case WM_APP_SHOW_HIGHLIGHT: {
-            RECT rc{};
-            std::string col;
-            {
-                std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                rc = g_app.pending_hl_rect;
-                col = g_app.pending_hl_color;
-            }
-            highlight::show(g_app.hInst, rc, col);
-            return 0;
-        }
-
         case WM_APP_OCR_TRIGGER: {
             if (g_app.paused || ocr::is_snipping()) return 0;
             g_app.popup_win.hide();
-            highlight::hide();
             sync_popup_hook_state();
             if (!ocr::is_installed()) {
                 POINT pt{};
@@ -1289,7 +1250,6 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_APP_DISMISS_POPUP:
             if (!g_app.popup_pinned) {
                 g_app.popup_win.hide();
-                highlight::hide();
                 sync_popup_hook_state();
                 schedule_ultra_light_release();
             }

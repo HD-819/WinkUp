@@ -30,6 +30,18 @@ DictManager::DictManager(Storage& storage) : storage_(storage) {
     init_builtin_catalog();
 }
 
+DictManager::~DictManager() {
+    close_open_dbs();
+}
+
+void DictManager::close_open_dbs() {
+    std::lock_guard<std::mutex> lk(db_mu_);
+    for (auto& [path, db] : open_dbs_) {
+        if (db) sqlite3_close(db);
+    }
+    open_dbs_.clear();
+}
+
 void DictManager::init_builtin_catalog() {
     catalog_ = {
         {
@@ -187,9 +199,12 @@ std::vector<DictCatalogItem> DictManager::get_catalog() {
 }
 
 void DictManager::clear_cache() {
-    std::lock_guard<std::mutex> lk(mu_);
-    lru_list_.clear();
-    lru_map_.clear();
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        lru_list_.clear();
+        lru_map_.clear();
+    }
+    close_open_dbs();
 }
 
 bool DictManager::set_enabled(const std::string& dict_id, bool enabled) {
@@ -1059,9 +1074,17 @@ static std::vector<std::string> generate_lemma_candidates(const std::string& w) 
 }
 
 bool DictManager::query_single_sqlite(const Storage::InstalledDictMeta& meta, const std::string& word, DictEntryResult& out) {
+    std::lock_guard<std::mutex> lk(db_mu_);
     sqlite3* db = nullptr;
-    if (sqlite3_open_v2(meta.file_path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
-        return false;
+    auto it = open_dbs_.find(meta.file_path);
+    if (it != open_dbs_.end()) {
+        db = it->second;
+    } else {
+        if (sqlite3_open_v2(meta.file_path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+            if (db) sqlite3_close(db);
+            return false;
+        }
+        open_dbs_[meta.file_path] = db;
     }
 
     auto candidates = generate_lemma_candidates(word);
@@ -1093,7 +1116,6 @@ bool DictManager::query_single_sqlite(const Storage::InstalledDictMeta& meta, co
         }
         sqlite3_finalize(stmt);
     }
-    sqlite3_close(db);
     return found;
 }
 
