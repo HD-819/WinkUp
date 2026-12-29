@@ -42,7 +42,7 @@ if (-not $Version) {
     Write-Host "[OK] Synced src\version.h -> v$Version"
 }
 
-# Keep companion website version label in sync if present
+# Keep companion website & README version labels in sync
 $siteHtml = "C:\Users\HarrizDevis\Desktop\winkup_website\index.html"
 if (Test-Path $siteHtml) {
     $html = [IO.File]::ReadAllText($siteHtml, [Text.UTF8Encoding]::new($false))
@@ -50,6 +50,20 @@ if (Test-Path $siteHtml) {
     if ($updatedHtml -ne $html) {
         [IO.File]::WriteAllText($siteHtml, $updatedHtml, [Text.UTF8Encoding]::new($false))
         Write-Host "[OK] Synced winkup_website\index.html -> v$Version"
+    }
+    $repoSiteHtml = Join-Path $root "website\index.html"
+    if (Test-Path (Split-Path -Parent $repoSiteHtml)) {
+        Copy-Item -Force $siteHtml $repoSiteHtml
+    }
+}
+
+$readmePath = Join-Path $root "README.md"
+if (Test-Path $readmePath) {
+    $rm = [IO.File]::ReadAllText($readmePath, [Text.UTF8Encoding]::new($false))
+    $updatedRm = [regex]::Replace($rm, 'v\d+\.\d+\.\d+', "v$Version")
+    if ($updatedRm -ne $rm) {
+        [IO.File]::WriteAllText($readmePath, $updatedRm, [Text.UTF8Encoding]::new($false))
+        Write-Host "[OK] Synced README.md -> v$Version"
     }
 }
 
@@ -91,5 +105,74 @@ if ($Deploy) {
         Copy-Item -Force $setupSrc (Join-Path $siteDir "WinkUp_Setup.exe")
         npx wrangler deploy -c $siteCfg
         if ($LASTEXITCODE -ne 0) { throw "wrangler deploy (winkup) failed" }
+    }
+
+    # Publish / update GitHub Release with WinkUp_Setup.exe attached using Git Credential Manager token
+    try {
+        $credInput = "protocol=https`nhost=github.com`n`n"
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = "git"
+        $psi.Arguments = "credential fill"
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.StandardInput.Write($credInput)
+        $p.StandardInput.Close()
+        $credOut = $p.StandardOutput.ReadToEnd()
+        $p.WaitForExit(5000) | Out-Null
+
+        $ghToken = ""
+        foreach ($line in ($credOut -split "`r?`n")) {
+            if ($line -match '^password=(.+)$') { $ghToken = $Matches[1].Trim() }
+        }
+        if ($ghToken) {
+            $repo = "HD-819/WinkUp"
+            $tag = "v$Version"
+            $headers = @{
+                Authorization = "Bearer $ghToken"
+                Accept        = "application/vnd.github+json"
+                "User-Agent"  = "WinkUp-Release-Script"
+            }
+            $bodyText = @"
+$Notes
+
+- **安装包**：`WinkUp_Setup.exe`
+- **SHA-256**：`$sha256`
+- **官网下载**：https://winkup.funcdle.win
+"@
+            $rel = $null
+            try {
+                $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/tags/$tag" -Headers $headers -Method Get
+            } catch {}
+
+            if ($rel) {
+                $patchBody = @{ name = "WinkUp $tag"; body = $bodyText; draft = $false; prerelease = $false } | ConvertTo-Json -Depth 4
+                $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/$($rel.id)" -Headers $headers -Method Patch -Body ([Text.Encoding]::UTF8.GetBytes($patchBody)) -ContentType "application/json; charset=utf-8"
+                foreach ($a in $rel.assets) {
+                    if ($a.name -eq "WinkUp_Setup.exe") {
+                        Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/assets/$($a.id)" -Headers $headers -Method Delete | Out-Null
+                    }
+                }
+            } else {
+                $createBody = @{ tag_name = $tag; name = "WinkUp $tag"; body = $bodyText; draft = $false; prerelease = $false } | ConvertTo-Json -Depth 4
+                $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases" -Headers $headers -Method Post -Body ([Text.Encoding]::UTF8.GetBytes($createBody)) -ContentType "application/json; charset=utf-8"
+            }
+
+            $uploadUrl = ($rel.upload_url -replace '\{\?.*$', '') + "?name=WinkUp_Setup.exe"
+            $assetBytes = [IO.File]::ReadAllBytes($setupSrc)
+            $upHeaders = @{
+                Authorization = "Bearer $ghToken"
+                Accept        = "application/vnd.github+json"
+                "User-Agent"  = "WinkUp-Release-Script"
+            }
+            Invoke-RestMethod -Uri $uploadUrl -Headers $upHeaders -Method Post -Body $assetBytes -ContentType "application/octet-stream" | Out-Null
+            Write-Host "[OK] Published GitHub Release: $($rel.html_url)"
+        } else {
+            Write-Warning "GitHub token not found via git credential fill; skipped GitHub Release upload."
+        }
+    } catch {
+        Write-Warning "GitHub Release publish failed: $_"
     }
 }
