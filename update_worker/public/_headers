@@ -7,3 +7,8 @@
   Content-Type: application/octet-stream
   Content-Disposition: attachment; filename="WinkUp_Setup.exe"
   Cache-Control: public, max-age=300
+
+/WinkUp_macOS.dmg
+  Content-Type: application/octet-stream
+  Content-Disposition: attachment; filename="WinkUp_macOS.dmg"
+  Cache-Control: public, max-age=300

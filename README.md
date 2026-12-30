@@ -4,9 +4,10 @@
 
 轻量级跨平台全局划词翻译、离线查词与多引擎截图 OCR 工具（Windows 原生 C++20 + WebView2 + SQLite FTS5；macOS 原生 Swift + AppKit + WKWebView + Apple Vision 离线 OCR，Universal 通用版支持 Apple Silicon 与 Intel）。
 
-- **官方网站 / 双端下载**：https://winkup.funcdle.win
-- **Windows 安装包（GitHub Release）**：https://github.com/HD-819/WinkUp/releases/latest/download/WinkUp_Setup.exe
-- **macOS 通用安装包（DMG）**：https://github.com/HD-819/WinkUp/releases/latest/download/WinkUp_macOS.dmg
+- **官方网站 / 双端直连下载**：https://winkup.funcdle.win
+- **Windows 安装包（Cloudflare 国内直连）**：https://update.winkup.funcdle.win/WinkUp_Setup.exe
+- **macOS 通用安装包（Cloudflare 国内直连）**：https://update.winkup.funcdle.win/WinkUp_macOS.dmg
+- **GitHub Releases 镜像**：https://github.com/HD-819/WinkUp/releases/latest
 - **当前版本**：`v1.4.2`
 
 ## 核心功能（v1.4.2）
