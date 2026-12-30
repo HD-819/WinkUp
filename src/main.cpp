@@ -94,6 +94,7 @@ static json config_to_json(const AppConfig& c) {
         {"hold_duration_ms", c.hold_duration_ms},
         {"trigger_middle_click", c.trigger_middle_click},
         {"trigger_ctrl_click", c.trigger_ctrl_click},
+        {"ctrl_click_mode", c.ctrl_click_mode},
         {"trigger_hotkey", c.trigger_hotkey},
         {"hotkey_mode", c.hotkey_mode},
         {"theme", c.theme},
@@ -587,6 +588,7 @@ static void handle_console_message(const std::string& raw) {
             if (g_app.config.hold_duration_ms > 1000) g_app.config.hold_duration_ms = 1000;
             g_app.config.trigger_middle_click = c.value("trigger_middle_click", g_app.config.trigger_middle_click);
             g_app.config.trigger_ctrl_click = c.value("trigger_ctrl_click", g_app.config.trigger_ctrl_click);
+            g_app.config.ctrl_click_mode = c.value("ctrl_click_mode", g_app.config.ctrl_click_mode);
             g_app.config.trigger_hotkey = c.value("trigger_hotkey", g_app.config.trigger_hotkey);
             g_app.config.hotkey_mode = c.value("hotkey_mode", g_app.config.hotkey_mode);
             g_app.config.theme = c.value("theme", g_app.config.theme);
@@ -1195,11 +1197,15 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_app.paused || ocr::is_snipping()) return 0;
             if (selection::is_foreground_blacklisted(g_app.config.blacklist)) return 0;
             POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
+            uint64_t down_tick = input_hook::last_ctrl_click_down_tick();
+            uint64_t now_tick = GetTickCount64();
+            uint64_t elapsed_ms = (down_tick > 0 && now_tick >= down_tick) ? (now_tick - down_tick) : 100;
             uint64_t seq = ++g_app.lookup_seq;
             AppConfig cfg_copy = g_app.config;
-            std::thread([pt, seq, cfg_copy]() {
+            std::thread([pt, seq, cfg_copy, elapsed_ms]() {
                 CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-                std::string word = utf::normalize_pdf_text(selection::capture_word_at(pt));
+                std::string word = utf::normalize_pdf_text(
+                    selection::capture_word_at(pt, cfg_copy.ctrl_click_mode, elapsed_ms));
                 if (!word.empty() && seq == g_app.lookup_seq.load()) {
                     run_lookup_pipeline(word, pt, seq, cfg_copy, false, true);
                 }

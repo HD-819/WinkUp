@@ -37,6 +37,7 @@ static bool g_lbutton_down = false;
 static bool g_rbutton_down = false;
 static bool g_ctrl_click_pending = false;
 static POINT g_ctrl_click_pt{0, 0};
+static std::atomic<uint64_t> g_ctrl_click_down_tick{0};
 static std::atomic<uint64_t> g_last_event_tick{0};
 
 // Tap-key tracking for single Alt / Shift tap
@@ -92,6 +93,7 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                     if (g_trigger_ctrl_click.load() && ctrl_down && !alt_down && !shift_down && !point_in_popup(pt)) {
                         g_ctrl_click_pending = true;
                         g_ctrl_click_pt = pt;
+                        g_ctrl_click_down_tick.store(GetTickCount64(), std::memory_order_relaxed);
                         break;
                     }
                     g_ctrl_click_pending = false;
@@ -312,6 +314,10 @@ void reinstall() {
 
 uint64_t last_event_tick() {
     return g_last_event_tick.load(std::memory_order_relaxed);
+}
+
+uint64_t last_ctrl_click_down_tick() {
+    return g_ctrl_click_down_tick.load(std::memory_order_relaxed);
 }
 
 void update_config(const AppConfig& cfg) {

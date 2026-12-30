@@ -24,8 +24,9 @@ bool is_non_text_action_cursor();
 // When allow_ctrl_c is false, only silent read-only UIA selection is queried (no synthetic Ctrl+C).
 std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor = true, bool allow_ctrl_c = true);
 
-// Auto-selects and extracts the single word under cursor_pt (used by Ctrl + Left Click).
-std::string capture_word_at(POINT cursor_pt);
+// Auto-selects and extracts the word (mode="word") or sentence (mode="sentence") under cursor_pt.
+// click_elapsed_ms is the time since the user's initiating LBUTTONDOWN, used to avoid triple-clicking in word mode.
+std::string capture_word_at(POINT cursor_pt, const std::string& mode = "word", uint64_t click_elapsed_ms = 0);
 
 // Pre-initializes UI Automation on a background thread so the first lookup doesn't pay cold-start cost.
 void warm_up();

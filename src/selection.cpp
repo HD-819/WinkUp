@@ -356,7 +356,42 @@ std::string capture_text(POINT cursor_pt, bool allow_word_at_cursor, bool allow_
     return try_uia_selection(cursor_pt, allow_word_at_cursor);
 }
 
-std::string capture_word_at(POINT cursor_pt) {
+static std::string try_uia_unit_at(POINT cursor_pt, TextUnit unit, int max_chars) {
+    ComPtr<IUIAutomation> uia;
+    if (FAILED(CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&uia))) || !uia) {
+        return {};
+    }
+    ComPtr<IUIAutomationElement> pt_elem;
+    if (SUCCEEDED(uia->ElementFromPoint(cursor_pt, &pt_elem)) && pt_elem) {
+        ComPtr<IUIAutomationTextPattern> tp;
+        if (SUCCEEDED(pt_elem->GetCurrentPatternAs(UIA_TextPatternId, IID_PPV_ARGS(&tp))) && tp) {
+            ComPtr<IUIAutomationTextRange> range;
+            if (SUCCEEDED(tp->RangeFromPoint(cursor_pt, &range)) && range) {
+                if (SUCCEEDED(range->ExpandToEnclosingUnit(unit))) {
+                    BSTR bstr = nullptr;
+                    if (SUCCEEDED(range->GetText(max_chars, &bstr)) && bstr) {
+                        std::wstring ws(bstr, SysStringLen(bstr));
+                        SysFreeString(bstr);
+                        return utf::trim(utf::to_utf8(ws));
+                    }
+                }
+            }
+        }
+    }
+    return {};
+}
+
+static bool looks_like_multiword_sentence(const std::string& s) {
+    int spaces = 0;
+    bool has_sent_punct = false;
+    for (unsigned char ch : s) {
+        if (ch == ' ' || ch == '\t' || ch == '\n') ++spaces;
+        else if (ch == '.' || ch == '?' || ch == '!' || ch == ';' || ch == ',') has_sent_punct = true;
+    }
+    return spaces >= 2 || (spaces >= 1 && has_sent_punct) || s.size() > 36;
+}
+
+std::string capture_word_at(POINT cursor_pt, const std::string& mode, uint64_t click_elapsed_ms) {
     HWND fg = GetForegroundWindow();
     if (fg) {
         wchar_t cls[64] = {};
@@ -374,32 +409,63 @@ std::string capture_word_at(POINT cursor_pt) {
         return {};
     }
 
-    // 1. Fast path first: release Ctrl logically, double-click to select word under cursor, then safe Ctrl+C.
-    //    Avoids slow cross-process UIA COM marshaling (especially noticeable on ARM64 / PDF viewers).
-    if (GetAsyncKeyState(VK_CONTROL) & 0x8000) {
-        INPUT up{};
-        up.type = INPUT_KEYBOARD;
-        up.ki.wVk = VK_CONTROL;
-        up.ki.dwFlags = KEYEVENTF_KEYUP;
-        SendInput(1, &up, sizeof(INPUT));
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    // Release both left and right Ctrl keys cleanly so synthetic clicks are not treated as Ctrl+Click
+    INPUT ups[3] = {};
+    int up_cnt = 0;
+    auto push_up = [&](WORD vk) {
+        if (GetAsyncKeyState(vk) & 0x8000) {
+            ups[up_cnt].type = INPUT_KEYBOARD;
+            ups[up_cnt].ki.wVk = vk;
+            ups[up_cnt].ki.dwFlags = KEYEVENTF_KEYUP;
+            ++up_cnt;
+        }
+    };
+    push_up(VK_LCONTROL);
+    push_up(VK_RCONTROL);
+    push_up(VK_CONTROL);
+    if (up_cnt > 0) {
+        SendInput(static_cast<UINT>(up_cnt), ups, sizeof(INPUT));
+        std::this_thread::sleep_for(std::chrono::milliseconds(8));
     }
 
-    INPUT clicks[4] = {};
-    clicks[0].type = INPUT_MOUSE; clicks[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-    clicks[1].type = INPUT_MOUSE; clicks[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    clicks[2].type = INPUT_MOUSE; clicks[2].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-    clicks[3].type = INPUT_MOUSE; clicks[3].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-    SendInput(4, clicks, sizeof(INPUT));
-    // Give target app (especially PDFium / ARM64 browsers) enough time to commit double-click selection
-    // before Ctrl+C so we don't fall back to slow cross-process UIA.
-    std::this_thread::sleep_for(std::chrono::milliseconds(45));
+    const UINT dbl_ms = GetDoubleClickTime();
+    const uint64_t dbl_window = (dbl_ms > 80) ? static_cast<uint64_t>(dbl_ms - 60) : 350;
+    const bool within_dbl = (click_elapsed_ms > 0 && click_elapsed_ms < dbl_window);
+    const bool sentence_mode = (mode == "sentence");
 
-    std::string word = try_clipboard_fallback();
-    if (!word.empty()) return word;
+    // User's physical Ctrl+Click already delivered Click #1.
+    // - Word mode: 1 synthetic click within double-click window completes a true DOUBLE-CLICK (single word).
+    //   Sending 2 clicks within the window caused a TRIPLE-CLICK (entire sentence/paragraph).
+    // - Sentence mode: 2 synthetic clicks within double-click window completes a TRIPLE-CLICK (whole sentence/paragraph).
+    int num_clicks = sentence_mode ? (within_dbl ? 2 : 3) : (within_dbl ? 1 : 2);
+    INPUT clicks[6] = {};
+    for (int i = 0; i < num_clicks; ++i) {
+        clicks[i * 2].type = INPUT_MOUSE;     clicks[i * 2].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        clicks[i * 2 + 1].type = INPUT_MOUSE; clicks[i * 2 + 1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    }
+    SendInput(static_cast<UINT>(num_clicks * 2), clicks, sizeof(INPUT));
+    std::this_thread::sleep_for(std::chrono::milliseconds(48));
 
-    // 2. Fallback to UIA word-at-point only when the target control does not support double-click + Ctrl+C
-    return try_uia_selection(cursor_pt, true);
+    std::string text = try_clipboard_fallback();
+
+    if (!sentence_mode) {
+        // Guard against apps (e.g. Microsoft Word) where Click #1 with Ctrl held already selected a full sentence:
+        // narrow down to the exact word under cursor via UIA TextUnit_Word when a multi-word sentence is returned.
+        if (text.empty() || looks_like_multiword_sentence(text)) {
+            std::string uia_word = try_uia_unit_at(cursor_pt, TextUnit_Word, 80);
+            if (!uia_word.empty() && uia_word.size() <= 45) {
+                return uia_word;
+            }
+        }
+        return text;
+    }
+
+    // Sentence mode fallback via UIA TextUnit_Paragraph if triple-click returned nothing
+    if (text.empty()) {
+        std::string uia_sent = try_uia_unit_at(cursor_pt, TextUnit_Paragraph, 1200);
+        if (!uia_sent.empty()) return uia_sent;
+    }
+    return text;
 }
 
 void warm_up() {

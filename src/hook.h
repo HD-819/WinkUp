@@ -18,6 +18,7 @@ bool install(HWND target_hwnd);
 void uninstall();
 void reinstall();
 uint64_t last_event_tick();
+uint64_t last_ctrl_click_down_tick();
 void update_config(const AppConfig& cfg);
 void set_popup_state(HWND popup_hwnd, bool visible, bool pinned);
 

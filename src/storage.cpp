@@ -126,6 +126,7 @@ AppConfig Storage::load_config() {
                     cfg.hold_duration_ms = j.value("hold_duration_ms", cfg.hold_duration_ms);
                     cfg.trigger_middle_click = j.value("trigger_middle_click", cfg.trigger_middle_click);
                     cfg.trigger_ctrl_click = j.value("trigger_ctrl_click", cfg.trigger_ctrl_click);
+                    cfg.ctrl_click_mode = j.value("ctrl_click_mode", cfg.ctrl_click_mode);
                     cfg.trigger_hotkey = j.value("trigger_hotkey", cfg.trigger_hotkey);
                     cfg.hotkey_mode = j.value("hotkey_mode", cfg.hotkey_mode);
                     cfg.theme = j.value("theme", cfg.theme);
@@ -176,6 +177,7 @@ bool Storage::save_config(const AppConfig& cfg) {
         {"hold_duration_ms", cfg.hold_duration_ms},
         {"trigger_middle_click", cfg.trigger_middle_click},
         {"trigger_ctrl_click", cfg.trigger_ctrl_click},
+        {"ctrl_click_mode", cfg.ctrl_click_mode},
         {"trigger_hotkey", cfg.trigger_hotkey},
         {"hotkey_mode", cfg.hotkey_mode},
         {"theme", cfg.theme},

@@ -927,9 +927,19 @@
           <div class="setting-row">
             <div>
               <div class="setting-label">按住 Ctrl + 左键单击取词翻译</div>
-              <div class="setting-sub">在任意文档、网页或 PDF 中按住 Ctrl 并左键单击单词，自动选取光标处的词并弹出翻译</div>
+              <div class="setting-sub">在任意文档、网页或 PDF 中按住 Ctrl 并左键单击，自动选取光标处内容并弹出翻译</div>
             </div>
             <input type="checkbox" class="switch" id="cfg_trigger_ctrl_click">
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-label">Ctrl + 左键选取范围</div>
+              <div class="setting-sub">默认精准框选单个单词；也可切换为选取光标所在的整句/段落进行翻译</div>
+            </div>
+            <select id="cfg_ctrl_click_mode">
+              <option value="word">自动框选单词（推荐）</option>
+              <option value="sentence">自动选取整句 / 段落</option>
+            </select>
           </div>
         </div>
 
@@ -2430,6 +2440,7 @@ function renderConfig() {
   document.getElementById('cfg_hotkey_mode').value = c.hotkey_mode || 'alt';
   document.getElementById('cfg_trigger_middle').checked = !!c.trigger_middle_click;
   document.getElementById('cfg_trigger_ctrl_click').checked = c.trigger_ctrl_click !== false;
+  document.getElementById('cfg_ctrl_click_mode').value = (c.ctrl_click_mode === 'sentence') ? 'sentence' : 'word';
   document.getElementById('cfg_ocr_hotkey_enabled').checked = c.ocr_hotkey_enabled !== false;
   document.getElementById('cfg_ocr_hotkey').value = c.ocr_hotkey || 'alt_s';
   document.getElementById('cfg_ocr_chord_enabled').checked = c.ocr_chord_enabled !== false;
@@ -2793,6 +2804,7 @@ document.getElementById('saveCfgBtn').onclick = () => {
       hotkey_mode: document.getElementById('cfg_hotkey_mode').value,
       trigger_middle_click: document.getElementById('cfg_trigger_middle').checked,
       trigger_ctrl_click: document.getElementById('cfg_trigger_ctrl_click').checked,
+      ctrl_click_mode: document.getElementById('cfg_ctrl_click_mode').value,
       ocr_hotkey_enabled: document.getElementById('cfg_ocr_hotkey_enabled').checked,
       ocr_hotkey: document.getElementById('cfg_ocr_hotkey').value,
       ocr_chord_enabled: document.getElementById('cfg_ocr_chord_enabled').checked,
@@ -3133,7 +3145,12 @@ const EN_DICT = {
   '触发方式（点击分页分别配置）': 'Trigger Methods (Select Tab)',
   '长按划词': 'Hold Click',
   'Ctrl + 左键': 'Ctrl + Click',
-  '按住 Ctrl + 左键单击取词翻译': 'Ctrl + Left Click Word Lookup',
+  '按住 Ctrl + 左键单击取词翻译': 'Ctrl + Left Click Lookup',
+  '在任意文档、网页或 PDF 中按住 Ctrl 并左键单击，自动选取光标处内容并弹出翻译': 'Hold Ctrl and left-click in any webpage, doc, or PDF to auto-select and translate',
+  'Ctrl + 左键选取范围': 'Ctrl + Click Selection Scope',
+  '默认精准框选单个单词；也可切换为选取光标所在的整句/段落进行翻译': 'Selects a single word by default, or switch to translate the full sentence / paragraph',
+  '自动框选单词（推荐）': 'Auto-Select Word (Recommended)',
+  '自动选取整句 / 段落': 'Auto-Select Sentence / Paragraph',
   '在任意文档、网页或 PDF 中按住 Ctrl 并左键单击单词，自动选取光标处的词并弹出翻译': 'Hold Ctrl and left-click a word to auto-select and translate it',
   '快捷键': 'Hotkey',
   '鼠标中键': 'Middle Click',
