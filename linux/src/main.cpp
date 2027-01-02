@@ -5,6 +5,7 @@
 #include "storage.h"
 #include "types.h"
 #include "updater.h"
+#include "telemetry.h"
 #include "utf_util.h"
 #include "webview_host.h"
 #include "../../third_party/json/json.hpp"
@@ -116,6 +117,8 @@ static json config_to_json(const AppConfig& c) {
         {"ui_lang", c.ui_lang},
         {"tts_source", c.tts_source},
         {"privacy_mode", c.privacy_mode},
+        {"telemetry_consent_asked", c.telemetry_consent_asked},
+        {"telemetry_enabled", c.telemetry_enabled},
         {"enter_to_translate", c.enter_to_translate},
         {"geek_mode", c.geek_mode},
         {"ocr_hotkey_enabled", c.ocr_hotkey_enabled},
@@ -700,6 +703,10 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.online_engine = c.value("online_engine", g_app.config.online_engine);
             g_app.config.tts_source = c.value("tts_source", g_app.config.tts_source);
             g_app.config.privacy_mode = c.value("privacy_mode", g_app.config.privacy_mode);
+            if (c.contains("telemetry_enabled")) {
+                g_app.config.telemetry_enabled = c.value("telemetry_enabled", g_app.config.telemetry_enabled);
+                g_app.config.telemetry_consent_asked = true;
+            }
             g_app.config.enter_to_translate = c.value("enter_to_translate", g_app.config.enter_to_translate);
             g_app.config.geek_mode = c.value("geek_mode", g_app.config.geek_mode);
             g_app.config.ocr_hotkey_enabled = c.value("ocr_hotkey_enabled", g_app.config.ocr_hotkey_enabled);
@@ -720,6 +727,7 @@ static void handle_console_message(const std::string& raw) {
             }
             g_app.storage.save_config(g_app.config);
             input_monitor::update_config(g_app.config);
+            telemetry::update_config(g_app.config);
             g_app.dict_mgr->clear_cache();
             bool dark = (g_app.config.theme == "dark");
             g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
@@ -739,6 +747,13 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.privacy_mode = j.value("privacy_mode", g_app.config.privacy_mode);
             if (g_app.config.privacy_mode) g_app.config.incognito_mode = true;
             g_app.storage.save_config(g_app.config);
+            telemetry::update_config(g_app.config);
+            send_console_full_state();
+        } else if (action == "set_telemetry_consent") {
+            g_app.config.telemetry_consent_asked = true;
+            g_app.config.telemetry_enabled = j.value("enabled", false);
+            g_app.storage.save_config(g_app.config);
+            telemetry::update_config(g_app.config);
             send_console_full_state();
         } else if (action == "set_enter_to_translate") {
             g_app.config.enter_to_translate = j.value("enabled", true);
@@ -1232,6 +1247,9 @@ int main(int argc, char* argv[]) {
     auto data_root = utf::data_dir();
     g_app.storage.init((data_root / "userdata.sqlite").string());
     g_app.config = g_app.storage.load_config();
+    if (telemetry::ensure_device_id(g_app.config)) {
+        g_app.storage.save_config(g_app.config);
+    }
     g_app.dict_mgr = std::make_unique<DictManager>(g_app.storage);
 
     start_ipc_server();
@@ -1242,7 +1260,8 @@ int main(int argc, char* argv[]) {
     input_monitor::Callbacks cbs;
     cbs.on_start_hold = [](ScreenPoint pt) {
         run_on_main([pt]() {
-            cancel_hold_timer();
+            telemetry::stop();
+    cancel_hold_timer();
             g_app.hold_pt = pt;
             g_app.hold_last_move_ms = utf::now_ms();
             g_app.hold_triggered = false;
@@ -1284,6 +1303,7 @@ int main(int argc, char* argv[]) {
     input_monitor::start(std::move(cbs));
 
     g_app.dict_mgr->warm_up(g_app.config);
+    telemetry::start(g_app.config);
 
     if (explicit_action && cli_cmd == "lookup") {
         g_idle_add(+[](gpointer) -> gboolean {
@@ -1307,6 +1327,7 @@ int main(int argc, char* argv[]) {
 
     gtk_main();
 
+    telemetry::stop();
     cancel_hold_timer();
     input_monitor::stop();
     stop_ipc_server();

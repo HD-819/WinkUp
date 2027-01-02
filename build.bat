@@ -67,7 +67,7 @@ if errorlevel 1 exit /b 1
 echo [3/3] Compiling WinkUp C++20 sources (%ARCH%)...
 cl /nologo /std:c++20 /O2 /MT /EHsc /utf-8 /W3 /DUNICODE /D_UNICODE /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR ^
     /Ithird_party\webview2 /Ithird_party\sqlite /Ithird_party\json ^
-    src\main.cpp src\storage.cpp src\dict_manager.cpp src\selection.cpp src\hook.cpp src\webview_host.cpp src\ocr.cpp src\updater.cpp ^
+    src\main.cpp src\storage.cpp src\dict_manager.cpp src\selection.cpp src\hook.cpp src\webview_host.cpp src\ocr.cpp src\updater.cpp src\telemetry.cpp ^
     "%BUILD_DIR%\app.res" "%BUILD_DIR%\sqlite3.obj" "%WV2_LIB%" ^
     user32.lib gdi32.lib msimg32.lib shell32.lib comdlg32.lib ole32.lib oleaut32.lib advapi32.lib dwmapi.lib winhttp.lib bcrypt.lib psapi.lib shlwapi.lib version.lib ^
     /Fe:WinkUp.exe /Fo"%BUILD_DIR%\\" /link /SUBSYSTEM:WINDOWS

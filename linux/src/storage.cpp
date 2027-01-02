@@ -181,6 +181,9 @@ AppConfig Storage::load_config() {
                     cfg.ui_lang = j.value("ui_lang", cfg.ui_lang);
                     cfg.tts_source = j.value("tts_source", cfg.tts_source);
                     cfg.privacy_mode = j.value("privacy_mode", cfg.privacy_mode);
+                    cfg.telemetry_consent_asked = j.value("telemetry_consent_asked", cfg.telemetry_consent_asked);
+                    cfg.telemetry_enabled = j.value("telemetry_enabled", cfg.telemetry_enabled);
+                    cfg.device_id = j.value("device_id", cfg.device_id);
                     cfg.enter_to_translate = j.value("enter_to_translate", cfg.enter_to_translate);
                     cfg.geek_mode = j.value("geek_mode", cfg.geek_mode);
                     cfg.ocr_hotkey_enabled = j.value("ocr_hotkey_enabled", cfg.ocr_hotkey_enabled);
@@ -235,6 +238,9 @@ bool Storage::save_config(const AppConfig& cfg) {
         {"ui_lang", cfg.ui_lang},
         {"tts_source", cfg.tts_source},
         {"privacy_mode", cfg.privacy_mode},
+        {"telemetry_consent_asked", cfg.telemetry_consent_asked},
+        {"telemetry_enabled", cfg.telemetry_enabled},
+        {"device_id", cfg.device_id},
         {"enter_to_translate", cfg.enter_to_translate},
         {"geek_mode", cfg.geek_mode},
         {"ocr_hotkey_enabled", cfg.ocr_hotkey_enabled},

@@ -24,6 +24,7 @@
 #include "webview_host.h"
 #include "ocr.h"
 #include "updater.h"
+#include "telemetry.h"
 #include "resource.h"
 #include "../third_party/json/json.hpp"
 
@@ -159,6 +160,8 @@ static json config_to_json(const AppConfig& c) {
         {"ui_lang", c.ui_lang},
         {"tts_source", c.tts_source},
         {"privacy_mode", c.privacy_mode},
+        {"telemetry_consent_asked", c.telemetry_consent_asked},
+        {"telemetry_enabled", c.telemetry_enabled},
         {"enter_to_translate", c.enter_to_translate},
         {"geek_mode", c.geek_mode},
         {"ocr_hotkey_enabled", c.ocr_hotkey_enabled},
@@ -700,6 +703,10 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.online_engine = c.value("online_engine", g_app.config.online_engine);
             g_app.config.tts_source = c.value("tts_source", g_app.config.tts_source);
             g_app.config.privacy_mode = c.value("privacy_mode", g_app.config.privacy_mode);
+            if (c.contains("telemetry_enabled")) {
+                g_app.config.telemetry_enabled = c.value("telemetry_enabled", g_app.config.telemetry_enabled);
+                g_app.config.telemetry_consent_asked = true;
+            }
             g_app.config.enter_to_translate = c.value("enter_to_translate", g_app.config.enter_to_translate);
             g_app.config.geek_mode = c.value("geek_mode", g_app.config.geek_mode);
             g_app.config.ocr_hotkey_enabled = c.value("ocr_hotkey_enabled", g_app.config.ocr_hotkey_enabled);
@@ -720,6 +727,7 @@ static void handle_console_message(const std::string& raw) {
             }
             g_app.storage.save_config(g_app.config);
             input_hook::update_config(g_app.config);
+            telemetry::update_config(g_app.config);
             g_app.dict_mgr->clear_cache();
 
             bool dark = (g_app.config.theme == "dark");
@@ -757,6 +765,13 @@ static void handle_console_message(const std::string& raw) {
             g_app.config.privacy_mode = j.value("privacy_mode", g_app.config.privacy_mode);
             if (g_app.config.privacy_mode) g_app.config.incognito_mode = true;
             g_app.storage.save_config(g_app.config);
+            telemetry::update_config(g_app.config);
+            send_console_full_state();
+        } else if (action == "set_telemetry_consent") {
+            g_app.config.telemetry_consent_asked = true;
+            g_app.config.telemetry_enabled = j.value("enabled", false);
+            g_app.storage.save_config(g_app.config);
+            telemetry::update_config(g_app.config);
             send_console_full_state();
         } else if (action == "set_enter_to_translate") {
             g_app.config.enter_to_translate = j.value("enabled", true);
@@ -1583,6 +1598,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     if (lpCmdLine && wcsstr(lpCmdLine, L"--first-run") != nullptr) {
         g_app.config.onboarding_done = false;
     }
+    if (telemetry::ensure_device_id(g_app.config)) {
+        g_app.storage.save_config(g_app.config);
+    }
     g_app.dict_mgr = std::make_unique<DictManager>(g_app.storage);
 
     // Create message-only coordinator window
@@ -1623,6 +1641,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     // Warm up TLS pool lightly & UIA off the UI thread (SQLite dicts open lazily on demand)
     g_app.dict_mgr->warm_up(g_app.config);
     selection::warm_up();
+    telemetry::start(g_app.config);
 
     // Always open console window on app launch (no silent startup)
     open_console_window();
@@ -1639,6 +1658,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
         DispatchMessageW(&msg);
     }
 
+    telemetry::stop();
     input_hook::uninstall();
     selection::shutdown();
     Shell_NotifyIconW(NIM_DELETE, &g_app.nid);

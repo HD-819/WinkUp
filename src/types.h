@@ -28,6 +28,9 @@ struct AppConfig {
 
     // Privacy & Input behavior
     bool privacy_mode = false;       // Incognito + ask user before sending unmatched query online
+    bool telemetry_consent_asked = false; // Whether first-run anonymous telemetry consent was answered
+    bool telemetry_enabled = false;       // Strictly opt-in anonymous device & online-duration telemetry
+    std::string device_id;                // Local one-way hashed anonymous device ID
     bool enter_to_translate = true;  // true: Enter=translate & Ctrl+Enter=newline; false: reverse
     bool geek_mode = false;          // Minimalist low-overhead mode (core sense only, no glass/anim/online examples)
 

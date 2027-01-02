@@ -1056,6 +1056,13 @@
         </div>
         <div class="setting-row">
           <div>
+            <div class="setting-label">允许上传匿名运行统计数据</div>
+            <div class="setting-sub">仅上传单向哈希匿名设备码、系统/架构、版本号与在线时长；绝不收集查词内容、剪贴板、截图或个人信息（隐私模式下自动暂停）</div>
+          </div>
+          <input type="checkbox" class="switch" id="cfg_telemetry">
+        </div>
+        <div class="setting-row">
+          <div>
             <div class="setting-label">界面语言</div>
             <div class="setting-sub">切换控制台与划词弹窗的显示语言</div>
           </div>
@@ -1336,6 +1343,25 @@
   </main>
 </div>
 <div class="toast" id="toast"></div>
+<!-- Telemetry Privacy Consent Modal -->
+<div id="telemetryConsentModal" style="display:none;position:fixed;inset:0;z-index:115;background:rgba(0,0,0,0.28);align-items:center;justify-content:center;">
+  <div style="width:500px;max-width:92vw;padding:24px 26px;border-radius:16px;background:var(--solid-bg, #ffffff);color:var(--text);border:1px solid var(--border);box-shadow:0 18px 50px rgba(0,0,0,0.26);">
+    <div style="font-size:18px;font-weight:700;margin-bottom:8px;">匿名运行数据统计授权</div>
+    <div style="font-size:13.5px;color:var(--text-sec);line-height:1.6;margin-bottom:14px;">
+      在您做出选择前，WinkUp <b>不会上传任何运行统计数据</b>。如果您愿意帮助改进各平台（Windows / Linux、x64 / ARM64）的性能与兼容性，可以选择允许上传极简匿名统计：
+    </div>
+    <div style="padding:12px 14px;border-radius:10px;border:1px solid var(--border);background:var(--card);font-size:13px;line-height:1.65;margin-bottom:16px;">
+      <div><b>收集范围：</b>仅包含本地单向哈希匿名设备码（不可反推硬件标识）、操作系统与架构、WinkUp 版本号、软件运行在线时长。</div>
+      <div style="margin-top:6px;"><b>严格不收集：</b>您的划词/翻译内容、剪贴板、截图 OCR 内容、生词本/历史记录、API Key 或任何个人身份信息。</div>
+      <div style="margin-top:6px;color:var(--text-sec);font-size:12px;">您可随时在「设置 → 隐私与外观」中修改此选项；开启「隐私模式」时会自动暂停上传。</div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;gap:10px;">
+      <button class="btn" id="telemetryDenyBtn" style="height:36px;padding:0 16px;">暂不上传（仅本地运行）</button>
+      <button class="btn primary" id="telemetryAllowBtn" style="height:36px;padding:0 18px;">允许匿名统计</button>
+    </div>
+  </div>
+</div>
+
 <!-- First-Run Onboarding Wizard -->
 <div id="onboardingModal" style="display:none;position:fixed;inset:0;z-index:110;background:rgba(0,0,0,0.18);align-items:center;justify-content:center;">
   <div style="width:540px;max-width:92vw;max-height:88vh;overflow-y:auto;padding:26px 28px;border-radius:16px;background:var(--solid-bg, #ffffff);color:var(--text);border:1px solid var(--border);box-shadow:0 18px 50px rgba(0,0,0,0.22);">
@@ -2708,6 +2734,12 @@ function applyGlobalConfig(c) {
   if (c.onboarding_done === false && !window._obOpenedOnce) {
     window._obOpenedOnce = true;
     openOnboarding(c.region || 'cn', c.online_engine || '');
+  } else if (c.telemetry_consent_asked === false && !window._telemetryAskedOnce) {
+    const obEl = document.getElementById('onboardingModal');
+    if (!obEl || obEl.style.display === 'none') {
+      window._telemetryAskedOnce = true;
+      document.getElementById('telemetryConsentModal').style.display = 'flex';
+    }
   }
 }
 
@@ -2740,6 +2772,8 @@ function renderSettingsForm() {
   populatePreferredSources();
 
   document.getElementById('cfg_incognito').checked = !!c.incognito_mode;
+  const telEl = document.getElementById('cfg_telemetry');
+  if (telEl) telEl.checked = !!c.telemetry_enabled;
   document.getElementById('cfg_ui_lang').value = (c.ui_lang === 'en') ? 'en' : 'zh';
   document.getElementById('cfg_theme').value = c.theme || 'auto';
   document.getElementById('cfg_acrylic').checked = c.acrylic_enabled !== false;
@@ -2850,6 +2884,20 @@ document.getElementById('obDoneBtn').onclick = () => {
     api_key: document.getElementById('obApiKeyInput').value.trim()
   });
   showToast('初始化配置完成，欢迎使用 WinkUp');
+  if (state.config && state.config.telemetry_consent_asked === false && !window._telemetryAskedOnce) {
+    window._telemetryAskedOnce = true;
+    document.getElementById('telemetryConsentModal').style.display = 'flex';
+  }
+};
+document.getElementById('telemetryDenyBtn').onclick = () => {
+  document.getElementById('telemetryConsentModal').style.display = 'none';
+  post({ action: 'set_telemetry_consent', enabled: false });
+  showToast('已设为仅本地运行，不上传统计数据');
+};
+document.getElementById('telemetryAllowBtn').onclick = () => {
+  document.getElementById('telemetryConsentModal').style.display = 'none';
+  post({ action: 'set_telemetry_consent', enabled: true });
+  showToast('感谢支持，已开启匿名运行统计');
 };
 document.getElementById('reopenGuideBtn').onclick = () => {
   const c = state.config || {};
@@ -3093,6 +3141,7 @@ document.getElementById('saveCfgBtn').onclick = () => {
       ocr_provider: document.getElementById('cfg_ocr_provider').value,
       ocr_api_key: document.getElementById('cfg_ocr_api_key').value.trim(),
       privacy_mode: !!(state.config && state.config.privacy_mode),
+      telemetry_enabled: !!(document.getElementById('cfg_telemetry') && document.getElementById('cfg_telemetry').checked),
       enter_to_translate: document.getElementById('enterTranslateChk').checked,
       geek_mode: !!(state.config && state.config.geek_mode),
       popup_style_json: personalizeLoaded

@@ -97,6 +97,7 @@ add_executable(winkup
     src/ocr.cpp
     src/webview_host.cpp
     src/updater.cpp
+    src/telemetry.cpp
 )
 target_include_directories(winkup PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
