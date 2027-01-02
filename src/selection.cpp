@@ -242,8 +242,8 @@ bool is_non_text_action_cursor() {
     ci.cbSize = sizeof(ci);
     if (!GetCursorInfo(&ci) || (ci.flags & CURSOR_SHOWING) == 0 || !ci.hCursor) return false;
     HCURSOR c = ci.hCursor;
-    return c == LoadCursorW(nullptr, IDC_HAND) ||
-           c == LoadCursorW(nullptr, IDC_SIZEALL) ||
+    // Allow IDC_HAND (pointer cursor) because links, clickable titles, and cards often contain selectable text.
+    return c == LoadCursorW(nullptr, IDC_SIZEALL) ||
            c == LoadCursorW(nullptr, IDC_SIZENS) ||
            c == LoadCursorW(nullptr, IDC_SIZEWE) ||
            c == LoadCursorW(nullptr, IDC_SIZENWSE) ||
