@@ -7,11 +7,13 @@
 #include <objbase.h>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "types.h"
 #include "utf_util.h"
@@ -35,15 +37,30 @@ constexpr UINT WM_APP_LOOKUP_UPDATE   = WM_APP + 204;
 constexpr UINT WM_APP_UPDATE_RESULT   = WM_APP + 205;
 constexpr UINT WM_APP_UPDATE_PROGRESS = WM_APP + 206;
 constexpr UINT WM_APP_INSTALLED_APPS  = WM_APP + 207;
+constexpr UINT WM_APP_CONSOLE_MSG     = WM_APP + 208;
+constexpr UINT WM_APP_OCR_INSTALL_DONE = WM_APP + 209;
+
 constexpr UINT_PTR TIMER_HOLD            = 1;
 constexpr UINT_PTR TIMER_HOOK_WATCHDOG   = 3;
 constexpr UINT_PTR TIMER_CONSOLE_REFRESH = 4;
+constexpr UINT_PTR TIMER_IDLE_TRIM       = 5;
 
 constexpr UINT ID_TRAY_CONSOLE     = 1001;
 constexpr UINT ID_TRAY_INCOGNITO   = 1002;
 constexpr UINT ID_TRAY_PAUSE       = 1003;
 constexpr UINT ID_TRAY_EXIT        = 1004;
 constexpr UINT ID_TRAY_GEEK        = 1005;
+
+struct QueuedConsoleMsg {
+    std::string json;
+    bool refresh_state = false;
+};
+
+struct PendingOcrInstall {
+    std::string provider;
+    std::string status;
+    bool ok = false;
+};
 
 struct AppState {
     HINSTANCE hInst = nullptr;
@@ -66,18 +83,27 @@ struct AppState {
     uint64_t hold_last_move_tick = 0;
     bool hold_triggered = false;
     bool hold_saw_ibeam = false;
+
+    POINT last_watchdog_cursor{0, 0};
+    bool has_watchdog_cursor = false;
+
     std::atomic<uint64_t> lookup_seq{0};
     std::atomic<uint64_t> input_seq{0};
+    std::atomic<bool> update_busy{false};
+    std::atomic<bool> apps_scan_busy{false};
 
     std::mutex pending_mu;
     std::string pending_popup_json;
-    std::string pending_dl_json;
+    POINT pending_popup_anchor{0, 0};
+    bool pending_popup_has_anchor = false;
+
+    std::vector<QueuedConsoleMsg> pending_console_msgs;
+    std::vector<PendingOcrInstall> pending_ocr_installs;
     std::string pending_input_json;
     std::string pending_update_json;
     std::string pending_update_prog_json;
     std::string pending_apps_json;
     std::string cached_apps_json;
-    std::atomic<bool> update_busy{false};
 };
 
 static AppState g_app;
@@ -86,6 +112,30 @@ static AppState g_app;
 // otherwise make nlohmann::json::dump() throw and silently drop the whole payload.
 static std::string dump_json(const json& j) {
     return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+static void schedule_idle_trim(UINT override_ms = 0) {
+    if (!g_app.msg_hwnd) return;
+    UINT delay_ms = override_ms > 0 ? override_ms : (g_app.config.geek_mode ? 3000u : 15000u);
+    SetTimer(g_app.msg_hwnd, TIMER_IDLE_TRIM, delay_ms, nullptr);
+}
+
+static void enqueue_console_msg(std::string msg, bool refresh_state = false) {
+    {
+        std::lock_guard<std::mutex> lk(g_app.pending_mu);
+        g_app.pending_console_msgs.push_back({std::move(msg), refresh_state});
+    }
+    PostMessageW(g_app.msg_hwnd, WM_APP_CONSOLE_MSG, 0, 0);
+}
+
+static void post_popup_payload(std::string payload, POINT pt, bool update_in_place) {
+    {
+        std::lock_guard<std::mutex> lk(g_app.pending_mu);
+        g_app.pending_popup_json = std::move(payload);
+        g_app.pending_popup_anchor = pt;
+        g_app.pending_popup_has_anchor = true;
+    }
+    PostMessageW(g_app.msg_hwnd, update_in_place ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE, 0, 0);
 }
 
 static json config_to_json(const AppConfig& c) {
@@ -212,7 +262,7 @@ static void ensure_popup_created() {
 
 static void copy_utf8_to_clipboard(const std::string& text) {
     std::wstring w = utf::to_wide(text);
-    if (!OpenClipboard(nullptr)) return;
+    if (!OpenClipboard(g_app.msg_hwnd)) return;
     EmptyClipboard();
     size_t bytes = (w.size() + 1) * sizeof(wchar_t);
     HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
@@ -221,7 +271,11 @@ static void copy_utf8_to_clipboard(const std::string& text) {
         if (dst) {
             memcpy(dst, w.c_str(), bytes);
             GlobalUnlock(hMem);
-            SetClipboardData(CF_UNICODETEXT, hMem);
+            if (!SetClipboardData(CF_UNICODETEXT, hMem)) {
+                GlobalFree(hMem);
+            }
+        } else {
+            GlobalFree(hMem);
         }
     }
     CloseClipboard();
@@ -263,6 +317,7 @@ static void send_console_full_state() {
 
     json payload = {
         {"type", "state"},
+        {"platform", "windows"},
         {"app_version", updater::kCurrentVersion},
         {"config", config_to_json(g_app.config)},
         {"catalog", catalog_to_json(g_app.dict_mgr->get_catalog())},
@@ -271,7 +326,8 @@ static void send_console_full_state() {
             {"winrt", ocr::is_provider_installed("winrt")},
             {"rapidocr", ocr::is_provider_installed("rapidocr")},
             {"ocrspace", ocr::is_provider_installed("ocrspace")},
-            {"vision_ai", ocr::is_provider_installed("vision_ai")}
+            {"vision_ai", ocr::is_provider_installed("vision_ai")},
+            {"tesseract", false}
         }},
         {"vocab", v_arr},
         {"vocab_folders", f_arr},
@@ -281,7 +337,10 @@ static void send_console_full_state() {
     g_app.console_win.post_json(dump_json(payload));
 }
 
-static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool force_online = false, bool reuse_open_popup = false);
+static void trigger_lookup_with_text_cfg(const std::string& raw_text, POINT pt, AppConfig cfg_copy,
+                                         bool force_online = false, bool reuse_open_popup = false);
+static void trigger_lookup_with_text(const std::string& raw_text, POINT pt,
+                                     bool force_online = false, bool reuse_open_popup = false);
 
 static void handle_popup_message(const std::string& raw) {
     try {
@@ -290,11 +349,15 @@ static void handle_popup_message(const std::string& raw) {
 
         if (action == "ready") {
             g_app.popup_win.mark_page_ready();
+            if (!g_app.popup_win.is_active()) {
+                schedule_idle_trim(8000);
+            }
         } else if (action == "close") {
             ++g_app.lookup_seq;
             g_app.popup_pinned = false;
             g_app.popup_win.hide();
             sync_popup_hook_state();
+            schedule_idle_trim();
         } else if (action == "resize") {
             int w = j.value("width", 372);
             int h = j.value("height", 280);
@@ -446,7 +509,13 @@ static void scan_installed_apps_async(bool force_refresh) {
             return;
         }
     }
+    if (g_app.apps_scan_busy.exchange(true)) return;
+
     std::thread([]() {
+        struct BusyReset {
+            ~BusyReset() { g_app.apps_scan_busy.store(false); }
+        } guard;
+
         const char* ps_code = R"PS(
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -511,7 +580,8 @@ $out = @{ type = "installed_apps"; apps = @($list) } | ConvertTo-Json -Depth 4 -
 )PS";
         wchar_t td[MAX_PATH] = {};
         GetTempPathW(MAX_PATH, td);
-        std::wstring ps_path = std::wstring(td) + L"winkup_scan_apps.ps1";
+        std::wstring ps_path = std::wstring(td) + L"winkup_scan_apps_"
+            + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetTickCount64()) + L".ps1";
         {
             std::ofstream fout(ps_path, std::ios::binary);
             if (!fout.is_open()) return;
@@ -519,7 +589,10 @@ $out = @{ type = "installed_apps"; apps = @($list) } | ConvertTo-Json -Depth 4 -
         }
         SECURITY_ATTRIBUTES sa{}; sa.nLength = sizeof(sa); sa.bInheritHandle = TRUE;
         HANDLE hRead = nullptr, hWrite = nullptr;
-        if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return;
+        if (!CreatePipe(&hRead, &hWrite, &sa, 0)) {
+            DeleteFileW(ps_path.c_str());
+            return;
+        }
         SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
 
         std::wstring cmd = L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" + ps_path + L"\"";
@@ -534,9 +607,34 @@ $out = @{ type = "installed_apps"; apps = @($list) } | ConvertTo-Json -Depth 4 -
         if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
             CloseHandle(hWrite);
             char buf[8192];
-            DWORD rd = 0;
-            while (ReadFile(hRead, buf, sizeof(buf), &rd, nullptr) && rd > 0) output.append(buf, rd);
-            WaitForSingleObject(pi.hProcess, 15000);
+            const uint64_t deadline = GetTickCount64() + 15000;
+            while (true) {
+                DWORD avail = 0;
+                if (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                    DWORD to_read = avail > sizeof(buf) ? sizeof(buf) : avail;
+                    DWORD rd = 0;
+                    if (ReadFile(hRead, buf, to_read, &rd, nullptr) && rd > 0) {
+                        output.append(buf, rd);
+                        continue;
+                    }
+                }
+                DWORD wait_res = WaitForSingleObject(pi.hProcess, 20);
+                if (wait_res == WAIT_OBJECT_0) {
+                    while (PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                        DWORD to_read = avail > sizeof(buf) ? sizeof(buf) : avail;
+                        DWORD rd = 0;
+                        if (!ReadFile(hRead, buf, to_read, &rd, nullptr) || rd == 0) break;
+                        output.append(buf, rd);
+                    }
+                    break;
+                }
+                if (GetTickCount64() >= deadline) {
+                    TerminateProcess(pi.hProcess, 1);
+                    WaitForSingleObject(pi.hProcess, 1000);
+                    output.clear();
+                    break;
+                }
+            }
             CloseHandle(pi.hProcess);
             CloseHandle(pi.hThread);
         } else {
@@ -549,7 +647,7 @@ $out = @{ type = "installed_apps"; apps = @($list) } | ConvertTo-Json -Depth 4 -
         if (!output.empty() && output.front() == '{') {
             std::lock_guard<std::mutex> lk(g_app.pending_mu);
             g_app.cached_apps_json = output;
-            g_app.pending_apps_json = output;
+            g_app.pending_apps_json = std::move(output);
             PostMessageW(g_app.msg_hwnd, WM_APP_INSTALLED_APPS, 0, 0);
         }
     }).detach();
@@ -564,6 +662,7 @@ static void handle_console_message(const std::string& raw) {
             send_console_full_state();
         } else if (action == "hide_to_tray") {
             g_app.console_win.destroy();
+            schedule_idle_trim();
         } else if (action == "exit_app") {
             g_app.console_win.destroy();
             PostQuitMessage(0);
@@ -638,6 +737,7 @@ static void handle_console_message(const std::string& raw) {
             }
             g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
             g_app.console_win.apply_backdrop(dark, g_app.config.acrylic_enabled);
+            if (g_app.config.geek_mode) schedule_idle_trim();
             send_console_full_state();
         } else if (action == "set_geek_mode") {
             g_app.config.geek_mode = j.value("enabled", false);
@@ -652,6 +752,7 @@ static void handle_console_message(const std::string& raw) {
                 }
             }
             g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
+            if (g_app.config.geek_mode) schedule_idle_trim();
             send_console_full_state();
         } else if (action == "set_silent_on_close") {
             g_app.config.silent_on_close = j.value("enabled", true);
@@ -680,16 +781,12 @@ static void handle_console_message(const std::string& raw) {
             std::thread([prov]() {
                 std::string status;
                 bool ok = ocr::install_pack(status, prov);
-                if (ok) {
-                    g_app.config.ocr_provider = prov;
-                    g_app.storage.save_config(g_app.config);
-                }
-                json toast = {{"type", "toast"}, {"ok", ok}, {"message", status}};
+                // Marshal config mutation & UI toast back to STA UI thread (zero data race on g_app.config)
                 {
                     std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                    g_app.pending_dl_json = dump_json(toast);
+                    g_app.pending_ocr_installs.push_back({prov, std::move(status), ok});
                 }
-                PostMessageW(g_app.msg_hwnd, WM_APP_DL_PROGRESS, 1, 0);
+                PostMessageW(g_app.msg_hwnd, WM_APP_OCR_INSTALL_DONE, 0, 0);
             }).detach();
         } else if (action == "uninstall_ocr_pack") {
             std::string prov = j.value("provider", "winrt");
@@ -775,11 +872,7 @@ static void handle_console_message(const std::string& raw) {
                     {"type", "download_progress"},
                     {"id", did}, {"progress", pct}, {"status", st}, {"done", done}, {"ok", ok}
                 };
-                {
-                    std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                    g_app.pending_dl_json = dump_json(msg);
-                }
-                PostMessageW(g_app.msg_hwnd, WM_APP_DL_PROGRESS, done ? 1 : 0, 0);
+                enqueue_console_msg(dump_json(msg), done);
             });
         } else if (action == "import_dict_dialog") {
             wchar_t file_buf[MAX_PATH] = {};
@@ -898,6 +991,8 @@ static void open_console_window() {
             // Console closed by the user: exit when background-silent mode is unchecked
             if (!g_app.config.silent_on_close) {
                 PostQuitMessage(0);
+            } else {
+                schedule_idle_trim();
             }
         },
         g_app.config.acrylic_enabled
@@ -913,7 +1008,7 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
         cfg_copy.preferred_source = "online";
     }
 
-    // Phase 1: check local SQLite dicts first (< 1ms with mmap).
+    // Phase 1: check local SQLite dicts first (< 1ms indexed lookup).
     // If local dicts hit immediately, emit the real result directly in ONE shot (skipping the
     // redundant "解析中…" frame and extra WebView2 DOM reflow). Only show "解析中…" first when
     // local lookup misses and we genuinely need to wait for the network.
@@ -924,13 +1019,8 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
     // Privacy mode gate: if local lookup misses and user has not confirmed online lookup,
     // pause and prompt before sending text to external servers.
     if (!force_online && cfg_copy.privacy_mode && resp.entries.empty() && pending_online) {
-        {
-            std::lock_guard<std::mutex> lk(g_app.pending_mu);
-            g_app.pending_popup_json = dump_json(lookup_to_json(resp, cfg_copy, false, /*privacy_confirm=*/true));
-        }
         bool in_place = reuse_open_popup && g_app.popup_win.is_active();
-        PostMessageW(g_app.msg_hwnd, in_place ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
-                     static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+        post_popup_payload(dump_json(lookup_to_json(resp, cfg_copy, false, /*privacy_confirm=*/true)), pt, in_place);
         return;
     }
 
@@ -942,22 +1032,12 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
         // Local dict missed -> show loading card immediately while online request runs
         json lj = lookup_to_json(resp, cfg_copy, true, false);
         lj["loading_text"] = force_online ? "正在请求在线翻译…" : "解析中…";
-        {
-            std::lock_guard<std::mutex> lk(g_app.pending_mu);
-            g_app.pending_popup_json = dump_json(lj);
-        }
         bool in_place = (force_online || reuse_open_popup) && g_app.popup_win.is_active();
-        PostMessageW(g_app.msg_hwnd, in_place ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
-                     static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+        post_popup_payload(dump_json(lj), pt, in_place);
     } else if (!force_online || !will_run_phase2) {
         // Local dict hit (or cache hit) -> pop up the complete result directly in one shot
-        {
-            std::lock_guard<std::mutex> lk(g_app.pending_mu);
-            g_app.pending_popup_json = dump_json(lookup_to_json(resp, cfg_copy, will_run_phase2, false));
-        }
         bool in_place = reuse_open_popup && g_app.popup_win.is_active();
-        PostMessageW(g_app.msg_hwnd, in_place ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
-                     static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+        post_popup_payload(dump_json(lookup_to_json(resp, cfg_copy, will_run_phase2, false)), pt, in_place);
     }
 
     // Phase 2: fetch online translation / bilingual examples
@@ -973,18 +1053,13 @@ static void run_lookup_pipeline(const std::string& text, POINT pt, uint64_t seq,
             }
             if (seq != g_app.lookup_seq.load()) return;
         }
-        {
-            std::lock_guard<std::mutex> lk(g_app.pending_mu);
-            g_app.pending_popup_json = dump_json(lookup_to_json(full, cfg_copy, false, false));
-        }
-        PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_UPDATE,
-                     static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+        post_popup_payload(dump_json(lookup_to_json(full, cfg_copy, false, false)), pt, /*update_in_place=*/true);
     }
 }
 
-static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool force_online, bool reuse_open_popup) {
+static void trigger_lookup_with_text_cfg(const std::string& raw_text, POINT pt, AppConfig cfg_copy,
+                                         bool force_online, bool reuse_open_popup) {
     uint64_t seq = ++g_app.lookup_seq;
-    AppConfig cfg_copy = g_app.config;
     std::thread([raw_text, pt, seq, cfg_copy, force_online, reuse_open_popup]() {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         run_lookup_pipeline(raw_text, pt, seq, cfg_copy, force_online, true, reuse_open_popup);
@@ -992,26 +1067,30 @@ static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool
     }).detach();
 }
 
-static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial_saw_ibeam = false) {
+static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool force_online, bool reuse_open_popup) {
+    trigger_lookup_with_text_cfg(raw_text, pt, g_app.config, force_online, reuse_open_popup);
+}
+
+static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial_saw_ibeam = false,
+                              uint64_t already_settled_ms = 0) {
     if (g_app.paused || ocr::is_snipping()) return;
     if (selection::is_foreground_blacklisted(g_app.config.blacklist)) return;
 
     uint64_t seq = ++g_app.lookup_seq;
     AppConfig cfg_copy = g_app.config;
 
-    std::thread([pt, seq, cfg_copy, verify_stable, initial_saw_ibeam]() {
+    std::thread([pt, seq, cfg_copy, verify_stable, initial_saw_ibeam, already_settled_ms]() {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         POINT anchor = pt;
         bool saw_ibeam = initial_saw_ibeam || selection::is_text_cursor();
 
         if (verify_stable) {
-            // Wait until LBUTTON is held steady for the dwell window before
-            // touching the clipboard, so single clicks do not trigger Ctrl+C.
-            const int stable_ms = (std::max)(350, cfg_copy.hold_duration_ms);
-            constexpr int step_ms = 35;
-            int settled_ms = 0;
+            // Respect user's hold_duration_ms accurately (floor 120ms, no artificial 350ms+60ms inflation)
+            const int target_ms = (std::max)(120, cfg_copy.hold_duration_ms);
+            constexpr int step_ms = 25;
+            int settled_ms = static_cast<int>(already_settled_ms);
 
-            while (settled_ms < stable_ms) {
+            while (settled_ms < target_ms) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(step_ms));
                 if (seq != g_app.lookup_seq.load() || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
                     CoUninitialize();
@@ -1031,13 +1110,56 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial
                 }
                 settled_ms += step_ms;
             }
+
+            // Do NOT gate Ctrl+C on saw_ibeam (OneNote, PDF viewers, Electron apps often show arrow cursor).
+            // Only reject explicit non-text action cursors or verified non-text controls when not over I-beam.
+            if (selection::is_non_text_action_cursor() ||
+                (!saw_ibeam && selection::is_non_text_control_at(anchor))) {
+                CoUninitialize();
+                return;
+            }
+
+            // 1. Try silent read-only UIA selection first — shows popup immediately while still holding!
+            std::string text = utf::normalize_pdf_text(
+                selection::capture_uia_only(anchor, /*allow_word_at_cursor=*/false));
+            if (!text.empty() && seq == g_app.lookup_seq.load()) {
+                run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
+                CoUninitialize();
+                return;
+            }
+
+            // 2. UIA returned empty: if VK_LBUTTON is STILL physically held down, defer Ctrl+C until
+            //    WM_LBUTTONUP (prevents breaking OneNote/Word drag selection or triggering Ctrl+Drag).
+            if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) {
+                input_hook::set_pending_release_capture(true);
+                // Guard against race where user released LBUTTON just before set_pending_release_capture(true)
+                if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0 && input_hook::consume_pending_release_capture()) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                    if (seq == g_app.lookup_seq.load()) {
+                        text = utf::normalize_pdf_text(
+                            selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
+                        if (!text.empty() && seq == g_app.lookup_seq.load()) {
+                            run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
+                        }
+                    }
+                }
+                CoUninitialize();
+                return;
+            }
+
+            // 3. VK_LBUTTON was already released: capture directly with Ctrl+C fallback.
+            text = utf::normalize_pdf_text(
+                selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
+            if (!text.empty() && seq == g_app.lookup_seq.load()) {
+                run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
+            }
+            CoUninitialize();
+            return;
         }
 
-        // In hold-to-lookup mode, only inject Ctrl+C when the cursor was a text I-beam
-        // during the press/drag/hold. In non-text controls (e.g. video timelines, canvases,
-        // sliders), skip synthetic Ctrl+C completely and only check read-only UIA selection.
-        bool allow_ctrl_c = !verify_stable || saw_ibeam;
-        std::string text = utf::normalize_pdf_text(selection::capture_text(anchor, !verify_stable || saw_ibeam, allow_ctrl_c));
+        // Force trigger (hotkey / middle click): full UIA + Ctrl+C capture (including word-at-cursor)
+        std::string text = utf::normalize_pdf_text(
+            selection::capture_text(anchor, /*allow_word_at_cursor=*/true, /*allow_ctrl_c=*/true));
         if (text.empty() || seq != g_app.lookup_seq.load()) {
             CoUninitialize();
             return;
@@ -1096,6 +1218,7 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         }
                     }
                     g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
+                    if (g_app.config.geek_mode) schedule_idle_trim();
                     send_console_full_state();
                     break;
                 }
@@ -1118,8 +1241,9 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_app.hold_last_move_tick = GetTickCount64();
             g_app.hold_triggered = false;
             g_app.hold_saw_ibeam = selection::is_text_cursor();
-            // Cheap 30ms poll: the mouse hook itself stays completely free of mouse-move work.
-            SetTimer(hwnd, TIMER_HOLD, 30, nullptr);
+            input_hook::set_pending_release_capture(false);
+            // Cheap 25ms poll: the mouse hook itself stays completely free of mouse-move work.
+            SetTimer(hwnd, TIMER_HOLD, 25, nullptr);
             return 0;
 
         case WM_APP_CANCEL_HOLD:
@@ -1138,9 +1262,34 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 if (g_app.console_win.is_created()) send_console_full_state();
                 return 0;
             }
+            if (wp == TIMER_IDLE_TRIM) {
+                KillTimer(hwnd, TIMER_IDLE_TRIM);
+                const bool popup_idle = !g_app.popup_win.is_active();
+                const bool console_closed = !g_app.console_win.is_created();
+                if (popup_idle) {
+                    g_app.popup_win.trim_memory(/*suspend_now=*/true);
+                }
+                if (g_app.dict_mgr) g_app.dict_mgr->trim_memory();
+                g_app.storage.trim_memory();
+                if (console_closed) {
+                    std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                    g_app.cached_apps_json.clear();
+                    g_app.cached_apps_json.shrink_to_fit();
+                }
+                WebViewWindow::trim_process_working_sets();
+                return 0;
+            }
             if (wp == TIMER_HOOK_WATCHDOG) {
                 // Detect if Windows silently unhooked WH_MOUSE_LL/WH_KEYBOARD_LL (e.g. after UAC, lock, or spike):
-                // compare OS last user input time against our hook's last callback timestamp.
+                // Require recent OS input (<5s), actual cursor movement across ticks (prevents false triggers from
+                // touch/gamepad), and >25s hook silence before reinstalling.
+                POINT cur_pt{};
+                GetCursorPos(&cur_pt);
+                bool cursor_moved = g_app.has_watchdog_cursor &&
+                                    (cur_pt.x != g_app.last_watchdog_cursor.x || cur_pt.y != g_app.last_watchdog_cursor.y);
+                g_app.last_watchdog_cursor = cur_pt;
+                g_app.has_watchdog_cursor = true;
+
                 LASTINPUTINFO lii{};
                 lii.cbSize = sizeof(lii);
                 if (GetLastInputInfo(&lii)) {
@@ -1148,16 +1297,13 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     DWORD since_user_input = now32 - lii.dwTime;
                     uint64_t hook_tick = input_hook::last_event_tick();
                     uint64_t now64 = GetTickCount64();
-                    // User was active within the last 10s, yet our hook saw nothing for > 12s -> reinstall hook
-                    if (since_user_input < 10000 && hook_tick > 0 && (now64 - hook_tick) > 12000) {
+                    if (since_user_input < 5000 && cursor_moved && hook_tick > 0 && (now64 - hook_tick) > 25000) {
                         input_hook::reinstall();
                     }
                 }
                 return 0;
             }
             if (wp == TIMER_HOLD) {
-                // Still holding the button? Dragging (>3px) resets the dwell anchor & cancels any
-                // in-flight stability check; once stationary, verify selection is unchanged for 350ms.
                 if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
                     KillTimer(hwnd, TIMER_HOLD);
                     return 0;
@@ -1179,10 +1325,11 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_app.hold_last_move_tick = now;
                     return 0;
                 }
-                if (!g_app.hold_triggered && now - g_app.hold_last_move_tick >= 60) {
+                uint64_t settled = now - g_app.hold_last_move_tick;
+                if (!g_app.hold_triggered && settled >= 50) {
                     g_app.hold_triggered = true;
                     KillTimer(hwnd, TIMER_HOLD);
-                    trigger_lookup_at(g_app.hold_pt, true, g_app.hold_saw_ibeam);
+                    trigger_lookup_at(g_app.hold_pt, true, g_app.hold_saw_ibeam, settled);
                 }
             }
             return 0;
@@ -1190,6 +1337,30 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_APP_FORCE_TRIGGER: {
             POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
             trigger_lookup_at(pt);
+            return 0;
+        }
+
+        case WM_APP_HOLD_RELEASE_LOOKUP: {
+            if (g_app.paused || ocr::is_snipping()) return 0;
+            if (selection::is_foreground_blacklisted(g_app.config.blacklist)) return 0;
+            POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
+            uint64_t seq = ++g_app.lookup_seq;
+            AppConfig cfg_copy = g_app.config;
+            std::thread([pt, seq, cfg_copy]() {
+                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+                // Allow OneNote/Word/Electron to commit the drag selection after WM_LBUTTONUP
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                if (seq != g_app.lookup_seq.load()) {
+                    CoUninitialize();
+                    return;
+                }
+                std::string text = utf::normalize_pdf_text(
+                    selection::capture_text(pt, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
+                if (!text.empty() && seq == g_app.lookup_seq.load()) {
+                    run_lookup_pipeline(text, pt, seq, cfg_copy, false, true);
+                }
+                CoUninitialize();
+            }).detach();
             return 0;
         }
 
@@ -1218,54 +1389,41 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_app.paused || ocr::is_snipping()) return 0;
             g_app.popup_win.hide();
             sync_popup_hook_state();
+            // Snapshot config on UI thread so worker OCR callbacks never race on g_app.config
+            AppConfig cfg_snapshot = g_app.config;
             if (!ocr::is_installed()) {
                 POINT pt{};
                 GetCursorPos(&pt);
                 LookupResponse r;
                 r.query = "截图 OCR 翻译";
                 r.error = "尚未安装「本地轻量 OCR 拓展包」，请点右下角齿轮前往「下载中心 -> 可选功能」一键安装。";
-                {
-                    std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                    g_app.pending_popup_json = dump_json(lookup_to_json(r, g_app.config, false, false));
-                }
-                PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_DONE,
-                             static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
+                post_popup_payload(dump_json(lookup_to_json(r, cfg_snapshot, false, false)), pt, false);
                 return 0;
             }
             ocr::start_snip(
                 g_app.hInst,
-                g_app.config,
-                [](std::string text, POINT anchor, std::string err) {
+                cfg_snapshot,
+                [cfg_snapshot](std::string text, POINT anchor, std::string err) {
                     if (!err.empty() || text.empty()) {
                         LookupResponse r;
                         r.query = "截图识别";
                         r.error = err.empty() ? "未识别到清晰文字" : err;
-                        {
-                            std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                            g_app.pending_popup_json = dump_json(lookup_to_json(r, g_app.config, false, false));
-                        }
-                        PostMessageW(g_app.msg_hwnd,
-                                     g_app.popup_win.is_active() ? WM_APP_LOOKUP_UPDATE : WM_APP_LOOKUP_DONE,
-                                     static_cast<WPARAM>(anchor.x), static_cast<LPARAM>(anchor.y));
+                        post_popup_payload(dump_json(lookup_to_json(r, cfg_snapshot, false, false)),
+                                           anchor, g_app.popup_win.is_active());
                     } else {
-                        trigger_lookup_with_text(text, anchor, false, /*reuse_open_popup=*/true);
+                        trigger_lookup_with_text_cfg(text, anchor, cfg_snapshot, false, /*reuse_open_popup=*/true);
                     }
                 },
-                [](POINT anchor) {
+                [cfg_snapshot](POINT anchor) {
                     // Immediately pop up the card showing "检测中…" right after selection release
                     ++g_app.lookup_seq;
                     LookupResponse r;
                     r.query = "截图识别";
                     r.is_word = true;
-                    r.incognito = g_app.config.incognito_mode || g_app.config.privacy_mode;
-                    json lj = lookup_to_json(r, g_app.config, true, false);
+                    r.incognito = cfg_snapshot.incognito_mode || cfg_snapshot.privacy_mode;
+                    json lj = lookup_to_json(r, cfg_snapshot, true, false);
                     lj["loading_text"] = "检测中，正在识别选区文字…";
-                    {
-                        std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                        g_app.pending_popup_json = dump_json(lj);
-                    }
-                    PostMessageW(g_app.msg_hwnd, WM_APP_LOOKUP_DONE,
-                                 static_cast<WPARAM>(anchor.x), static_cast<LPARAM>(anchor.y));
+                    post_popup_payload(dump_json(lj), anchor, false);
                 }
             );
             return 0;
@@ -1276,17 +1434,22 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 ++g_app.lookup_seq;
                 g_app.popup_win.hide();
                 sync_popup_hook_state();
+                schedule_idle_trim();
             }
             return 0;
 
         case WM_APP_LOOKUP_DONE: {
-            POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
             std::string payload;
+            POINT pt{0, 0};
             {
                 std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                payload = g_app.pending_popup_json;
+                payload = std::move(g_app.pending_popup_json);
+                g_app.pending_popup_json.clear();
+                pt = g_app.pending_popup_anchor;
+                g_app.pending_popup_has_anchor = false;
             }
             if (!payload.empty()) {
+                KillTimer(hwnd, TIMER_IDLE_TRIM);
                 ensure_popup_created();
                 if (!g_app.popup_pinned || !g_app.popup_win.is_visible()) {
                     int init_w = g_app.config.geek_mode ? 344 : 372;
@@ -1305,17 +1468,23 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
 
         case WM_APP_LOOKUP_UPDATE: {
-            POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
             std::string payload;
+            POINT pt{0, 0};
+            bool has_anchor = false;
             {
                 std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                payload = g_app.pending_popup_json;
+                payload = std::move(g_app.pending_popup_json);
+                g_app.pending_popup_json.clear();
+                pt = g_app.pending_popup_anchor;
+                has_anchor = g_app.pending_popup_has_anchor;
+                g_app.pending_popup_has_anchor = false;
             }
             if (!payload.empty()) {
                 if (!g_app.popup_win.is_active()) {
                     // If the popup was closed or suspended while an async lookup/OCR was running,
-                    // reopen it at the anchor point instead of dropping the result silently.
-                    if (pt.x != 0 || pt.y != 0) {
+                    // reopen it at the saved anchor point (including valid (0, 0) coordinates).
+                    if (has_anchor) {
+                        KillTimer(hwnd, TIMER_IDLE_TRIM);
                         ensure_popup_created();
                         int init_w = g_app.config.geek_mode ? 344 : 372;
                         int init_h = g_app.config.geek_mode ? 200 : 280;
@@ -1338,7 +1507,8 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             std::string payload;
             {
                 std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                payload = g_app.pending_input_json;
+                payload = std::move(g_app.pending_input_json);
+                g_app.pending_input_json.clear();
             }
             if (g_app.console_win.is_created() && !payload.empty()) {
                 g_app.console_win.post_json(payload);
@@ -1347,24 +1517,54 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
 
-        case WM_APP_DL_PROGRESS: {
-            std::string payload;
+        case WM_APP_CONSOLE_MSG: {
+            std::vector<QueuedConsoleMsg> msgs;
             {
                 std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                payload = g_app.pending_dl_json;
+                msgs.swap(g_app.pending_console_msgs);
             }
-            if (g_app.console_win.is_created() && !payload.empty()) {
-                g_app.console_win.post_json(payload);
-                if (wp == 1) send_console_full_state();
+            bool need_refresh = false;
+            if (g_app.console_win.is_created()) {
+                for (const auto& m : msgs) {
+                    if (!m.json.empty()) g_app.console_win.post_json(m.json);
+                    if (m.refresh_state) need_refresh = true;
+                }
+                if (need_refresh) send_console_full_state();
             }
             return 0;
         }
+
+        case WM_APP_OCR_INSTALL_DONE: {
+            std::vector<PendingOcrInstall> installs;
+            {
+                std::lock_guard<std::mutex> lk(g_app.pending_mu);
+                installs.swap(g_app.pending_ocr_installs);
+            }
+            for (const auto& item : installs) {
+                if (item.ok) {
+                    g_app.config.ocr_provider = item.provider;
+                    g_app.storage.save_config(g_app.config);
+                }
+                if (g_app.console_win.is_created()) {
+                    json toast = {{"type", "toast"}, {"ok", item.ok}, {"message", item.status}};
+                    g_app.console_win.post_json(dump_json(toast));
+                }
+            }
+            if (!installs.empty() && g_app.console_win.is_created()) {
+                send_console_full_state();
+            }
+            return 0;
+        }
+
+        case WM_APP_DL_PROGRESS:
+            return 0;
 
         case WM_APP_UPDATE_RESULT: {
             std::string payload;
             {
                 std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                payload = g_app.pending_update_json;
+                payload = std::move(g_app.pending_update_json);
+                g_app.pending_update_json.clear();
             }
             if (g_app.console_win.is_created() && !payload.empty()) {
                 g_app.console_win.post_json(payload);
@@ -1376,7 +1576,8 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             std::string payload;
             {
                 std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                payload = g_app.pending_update_prog_json;
+                payload = std::move(g_app.pending_update_prog_json);
+                g_app.pending_update_prog_json.clear();
             }
             if (g_app.console_win.is_created() && !payload.empty()) {
                 g_app.console_win.post_json(payload);
@@ -1392,7 +1593,8 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             std::string payload;
             {
                 std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                payload = g_app.pending_apps_json;
+                payload = std::move(g_app.pending_apps_json);
+                g_app.pending_apps_json.clear();
             }
             if (g_app.console_win.is_created() && !payload.empty()) {
                 g_app.console_win.post_json(payload);
@@ -1449,6 +1651,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
 
     g_app.msg_hwnd = CreateWindowExW(0, L"WinkUpTrayClass", L"WinkUpHost",
                                      0, 0, 0, 0, 0, nullptr, nullptr, hInst, nullptr);
+    selection::set_owner_hwnd(g_app.msg_hwnd);
 
     // Setup System Tray Icon
     HICON hTrayIcon = static_cast<HICON>(LoadImageW(
@@ -1463,7 +1666,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     wcscpy_s(g_app.nid.szTip, L"WinkUp - 全局划词翻译");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
-    // Pre-create hidden lightweight popup window so lookups appear immediately
+    // Pre-create hidden lightweight popup window (kept invisible & auto-suspended after 8s idle)
     g_app.popup_win.create_popup(hInst, g_app.ui_dir, g_app.wv_data_dir, handle_popup_message,
                                  g_app.config.acrylic_enabled && !g_app.config.geek_mode);
 
@@ -1473,12 +1676,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     SetTimer(g_app.msg_hwnd, TIMER_HOOK_WATCHDOG, 15000, nullptr);
     sync_popup_hook_state();
 
-    // Warm up local SQLite dicts (mmap + index root), WinHTTP TLS pool, and UIA off the UI thread
+    // Warm up TLS pool lightly & UIA off the UI thread (SQLite dicts open lazily on demand)
     g_app.dict_mgr->warm_up(g_app.config);
     selection::warm_up();
 
     // Always open console window on app launch (no silent startup)
     open_console_window();
+
+    // Schedule initial idle trim so hidden popup suspends shortly after startup
+    schedule_idle_trim(8000);
 
     // Perform one silent background update check shortly after launch
     std::thread([]() {
@@ -1493,10 +1699,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
     }
 
     input_hook::uninstall();
+    selection::shutdown();
     Shell_NotifyIconW(NIM_DELETE, &g_app.nid);
     if (hTrayIcon) DestroyIcon(hTrayIcon);
     g_app.console_win.destroy();
     g_app.popup_win.destroy();
+    WebViewWindow::release_shared_environment();
+    g_app.dict_mgr.reset();
     g_app.storage.close();
     CoUninitialize();
     if (hMutex) CloseHandle(hMutex);

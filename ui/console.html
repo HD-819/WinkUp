@@ -97,7 +97,7 @@
     height: 100%;
     background: transparent;
     color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "Noto Sans CJK SC", "WenQuanYi Micro Hei", system-ui, sans-serif;
     font-size: 15.5px;
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
@@ -105,6 +105,9 @@
   html.no-anim *, html.no-anim *::before, html.no-anim *::after {
     transition: none !important;
     animation: none !important;
+  }
+  #psPreviewCard.dragging {
+    transition: none !important;
   }
 
   .app { position: relative; z-index: 1; display: flex; height: 100vh; background: var(--bg); }
@@ -768,7 +771,7 @@
 
     <div class="sidebar-footer" style="display:flex;flex-direction:column;gap:6px;">
       <button class="btn" id="sidebarUpdateBtn" style="width:100%;height:32px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;">
-        <span style="font-size:12px;">检查更新 <span id="sidebarVerText" style="color:var(--text-sec);font-size:11px;">v1.2.0</span></span>
+        <span style="font-size:12px;">检查更新 <span id="sidebarVerText" style="color:var(--text-sec);font-size:11px;">v1.5.0</span></span>
         <span id="updateBadge" style="display:none;font-size:10.5px;padding:1px 6px;border-radius:99px;background:var(--danger);color:#fff;font-weight:600;">新版</span>
       </button>
       <button class="btn" id="hideToTrayBtn" style="width:100%;height:auto;padding:9px 10px;text-align:left;display:flex;flex-direction:column;gap:2px;">
@@ -1074,8 +1077,8 @@
         </div>
         <div class="setting-row">
           <div>
-            <div class="setting-label">Windows 11 毛玻璃透明质感</div>
-            <div class="setting-sub">开启原生 Acrylic 桌面毛玻璃材质；关闭后切换为不透明纯色外观</div>
+            <div class="setting-label" id="acrylicLabel">Windows 11 毛玻璃透明质感</div>
+            <div class="setting-sub" id="acrylicSub">开启原生 Acrylic 桌面毛玻璃材质；关闭后切换为不透明纯色外观</div>
           </div>
           <input type="checkbox" class="switch" id="cfg_acrylic">
         </div>
@@ -1161,7 +1164,7 @@
         <h3>关于与软件更新</h3>
         <div class="setting-row">
           <div>
-            <div class="setting-label">当前版本：<span id="settingsVerText">v1.3.0</span></div>
+            <div class="setting-label">当前版本：<span id="settingsVerText">v1.5.0</span></div>
             <div class="setting-sub">启动时自动静默检查更新，更新源：update.winkup.funcdle.win</div>
           </div>
           <button class="btn" id="settingsCheckUpdateBtn">检查更新</button>
@@ -1215,17 +1218,18 @@
               <select id="ps_en_font">
                 <option value='"Times New Roman", Times'>Times New Roman（默认）</option>
                 <option value='Georgia, serif'>Georgia 衬线</option>
-                <option value='"Segoe UI", sans-serif'>Segoe UI 无衬线</option>
-                <option value='Consolas, monospace'>Consolas 等宽</option>
+                <option value='"Segoe UI", "Noto Sans", sans-serif'>Segoe UI / Noto Sans 无衬线</option>
+                <option value='Consolas, "Noto Sans Mono", monospace'>Consolas / 等宽</option>
               </select>
             </div>
             <div class="setting-row">
               <div class="setting-label">中文字体</div>
               <select id="ps_zh_font">
-                <option value='"PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI"'>系统默认</option>
-                <option value='"Microsoft YaHei UI", "Microsoft YaHei"'>微软雅黑</option>
-                <option value='SimSun, "Noto Serif SC"'>宋体</option>
-                <option value='KaiTi, STKaiti'>楷体</option>
+                <option value='"Segoe UI Variable Text", "Microsoft YaHei UI", "Noto Sans CJK SC", "WenQuanYi Micro Hei"'>系统默认</option>
+                <option value='"Noto Sans CJK SC", "WenQuanYi Micro Hei", "Microsoft YaHei UI"'>思源黑体 / Noto Sans CJK</option>
+                <option value='"Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC"'>微软雅黑</option>
+                <option value='SimSun, "Noto Serif CJK SC", "Noto Serif SC"'>宋体 / 思源宋体</option>
+                <option value='KaiTi, "AR PL UKai CN", "Noto Serif CJK SC"'>楷体</option>
               </select>
             </div>
             <div class="setting-row">
@@ -1452,11 +1456,116 @@
 </div>
 
 <script>
-const post = (obj) => window.chrome && window.chrome.webview && window.chrome.webview.postMessage(obj);
+const post = (obj) => {
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.postMessage(obj);
+  } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.winkup) {
+    window.webkit.messageHandlers.winkup.postMessage(JSON.stringify(obj));
+  }
+};
 
-let state = { config: {}, catalog: [], vocab: [], history: [] };
+let state = { platform: 'windows', config: {}, catalog: [], vocab: [], history: [] };
 let translateView = { loading: false, query: '', result: null, tab: 0 };
 let settingsDirty = false;
+let activeTab = 'translate';
+const dirtyTabs = new Set(['dicts', 'vocab', 'history', 'settings', 'personalize']);
+
+function currentPlatform() {
+  return (state && state.platform === 'linux') ? 'linux' : 'windows';
+}
+
+function defaultOcrProvider() {
+  return currentPlatform() === 'linux' ? 'tesseract' : 'winrt';
+}
+
+let lastSyncedPlatform = '';
+function syncPlatformUi() {
+  const plat = currentPlatform();
+  if (lastSyncedPlatform === plat) return;
+  lastSyncedPlatform = plat;
+
+  // Update OCR provider dropdown options for current platform
+  const ocrSel = document.getElementById('cfg_ocr_provider');
+  if (ocrSel) {
+    const prevVal = ocrSel.value;
+    const opts = plat === 'linux'
+      ? [
+          { value: 'tesseract', label: 'Tesseract 本地离线 OCR（支持中英多语）' },
+          { value: 'rapidocr',  label: 'RapidOCR PP-OCRv4（免费本地高精度）' },
+          { value: 'ocrspace',  label: 'OCR.space 云端多语种 OCR（免配置）' },
+          { value: 'vision_ai', label: 'AI 多模态视觉 OCR（手写/公式高精度）' }
+        ]
+      : [
+          { value: 'winrt',     label: 'Windows 本地神经 OCR（离线免费）' },
+          { value: 'rapidocr',  label: 'RapidOCR PP-OCRv4（免费本地高精度）' },
+          { value: 'ocrspace',  label: 'OCR.space 云端多语种 OCR（免配置）' },
+          { value: 'vision_ai', label: 'AI 多模态视觉 OCR（手写/公式高精度）' }
+        ];
+    ocrSel.textContent = '';
+    opts.forEach(o => {
+      const opt = document.createElement('option');
+      opt.value = o.value;
+      opt.textContent = o.label;
+      ocrSel.appendChild(opt);
+    });
+    if (opts.some(o => o.value === prevVal)) ocrSel.value = prevVal;
+    else ocrSel.value = defaultOcrProvider();
+  }
+
+  // Adapt glass/acrylic label for Linux vs Windows
+  const acLbl = document.getElementById('acrylicLabel');
+  const acSub = document.getElementById('acrylicSub');
+  if (acLbl) {
+    acLbl.textContent = plat === 'linux'
+      ? '窗口半透明质感（需桌面合成器支持）'
+      : 'Windows 11 毛玻璃透明质感';
+    delete acLbl._zhOrig;
+  }
+  if (acSub) {
+    acSub.textContent = plat === 'linux'
+      ? '开启窗口半透明玻璃质感（需桌面合成器支持）；关闭后切换为不透明纯色外观'
+      : '开启原生 Acrylic 桌面毛玻璃材质；关闭后切换为不透明纯色外观';
+    delete acSub._zhOrig;
+  }
+
+  // Adapt manual focus process input placeholder
+  const mp = document.getElementById('manualProcInput');
+  if (mp) {
+    const zhPh = plat === 'linux'
+      ? '输入进程名称，例如 firefox、code 或 blender'
+      : '输入进程名称，例如 Photoshop.exe 或 cs2.exe';
+    mp.dataset.zhPh = zhPh;
+    mp.placeholder = consoleUiLang === 'en'
+      ? (EN_PLACEHOLDERS[zhPh] || zhPh)
+      : zhPh;
+  }
+
+  if (consoleUiLang === 'en') {
+    const settingsPage = document.getElementById('page-settings');
+    if (settingsPage) translateSubtree(settingsPage);
+  }
+}
+
+function renderTabIfDirty(tab) {
+  if (!dirtyTabs.has(tab)) return;
+  dirtyTabs.delete(tab);
+  if (tab === 'dicts') {
+    renderDicts();
+  } else if (tab === 'vocab') {
+    renderVocab();
+  } else if (tab === 'history') {
+    renderHistory(false);
+  } else if (tab === 'settings') {
+    renderSettingsForm();
+  } else if (tab === 'personalize') {
+    loadPersonalizeFromConfig(state.config && state.config.popup_style_json);
+    schedulePersonalizePreview();
+  }
+  if (consoleUiLang === 'en') {
+    const pageEl = document.getElementById('page-' + tab);
+    if (pageEl) translateSubtree(pageEl);
+  }
+}
 
 function syncTriggerDots() {
   const setDot = (id, on) => { const el = document.getElementById(id); if (el) el.classList.toggle('on', !!on); };
@@ -1558,10 +1667,14 @@ function formatExchange(ex) {
 
 document.querySelectorAll('.nav-btn').forEach(btn => {
   btn.onclick = () => {
+    const page = btn.dataset.page;
+    activeTab = page;
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
     btn.classList.add('active');
-    document.getElementById('page-' + btn.dataset.page).classList.add('active');
+    document.getElementById('page-' + page).classList.add('active');
+    renderTabIfDirty(page);
+    if (page === 'settings') renderFocusAppsIfNeeded();
   };
 });
 
@@ -1809,6 +1922,7 @@ document.getElementById('translateInput').addEventListener('keydown', (e) => {
 const OCR_ADDONS = [
   {
     id: 'rapidocr',
+    platforms: ['windows', 'linux'],
     name: 'RapidOCR (PP-OCRv4 轻量本地离线模型·推荐)',
     badge: '免费开源 · 100% 离线',
     desc: '百度飞桨 PP-OCRv4 Mobile + 原生 C++ ONNX 引擎（免 Python、0 常驻内存），中英文混排、网页小字与复杂扫描 PDF 识别准确率极高。',
@@ -1816,13 +1930,23 @@ const OCR_ADDONS = [
   },
   {
     id: 'winrt',
+    platforms: ['windows'],
     name: 'Windows 本地轻量神经 OCR 拓展包',
     badge: '极速轻量 · 0 上传',
     desc: '基于 Windows 内置神经 OCR 引擎，内置 3x 高清放大、白边填充、暗黑模式自动反色与中英混排优先识别，体积极小。',
     size: '< 0.2 MB'
   },
   {
+    id: 'tesseract',
+    platforms: ['linux'],
+    name: 'Tesseract 本地离线 OCR（支持中英多语）',
+    badge: 'Linux 原生 · 100% 离线',
+    desc: '基于系统 Tesseract OCR 引擎（支持中英及多语种语言包），纯本地离线识别屏幕文字，零上传低内存占用。',
+    size: '系统包'
+  },
+  {
     id: 'ocrspace',
+    platforms: ['windows', 'linux'],
     name: 'OCR.space 多语种云端高精度 OCR',
     badge: '免配置 · 20+ 语种',
     desc: '内置免费额度开箱即用（Engine 2 神经网络），擅长复杂版面、倾斜文字、艺术字及中/英/日/韩/德/法/西等多语种识别。',
@@ -1830,6 +1954,7 @@ const OCR_ADDONS = [
   },
   {
     id: 'vision_ai',
+    platforms: ['windows', 'linux'],
     name: 'AI 多模态视觉 OCR（OpenAI / 通义 VL / 智谱）',
     badge: '手写 / 公式高精度',
     desc: '直接复用设置页配置的 OpenAI 兼容视觉模型（如 gpt-4o-mini / Qwen2.5-VL / GLM-4V），适合手写体、数学公式与模糊古籍扫描件。',
@@ -1840,11 +1965,14 @@ const OCR_ADDONS = [
 function renderAddons() {
   const el = document.getElementById('addonList');
   if (!el) return;
-  const provMap = state.ocr_providers || { winrt: !!state.ocr_installed };
-  const activeProv = (state.config && state.config.ocr_provider) || 'winrt';
-  el.innerHTML = '';
+  const plat = currentPlatform();
+  const defProv = defaultOcrProvider();
+  const provMap = state.ocr_providers || { [defProv]: !!state.ocr_installed };
+  const activeProv = (state.config && state.config.ocr_provider) || defProv;
+  el.textContent = '';
 
-  OCR_ADDONS.forEach(item => {
+  const frag = document.createDocumentFragment();
+  OCR_ADDONS.filter(item => !item.platforms || item.platforms.includes(plat)).forEach(item => {
     const installed = !!provMap[item.id];
     const isActive = installed && activeProv === item.id;
     const card = document.createElement('div');
@@ -1890,8 +2018,9 @@ function renderAddons() {
       acts.appendChild(insBtn);
     }
     card.appendChild(acts);
-    el.appendChild(card);
+    frag.appendChild(card);
   });
+  el.appendChild(frag);
 }
 
 let activeDictLang = 'all';
@@ -1960,7 +2089,7 @@ function buildDictCard(d) {
     acts.appendChild(del);
   } else {
     const dl = document.createElement('button');
-    dl.className = 'btn primary';
+    dl.className = 'btn primary dl-btn';
     dl.textContent = d.downloading ? `下载中 ${d.download_progress}%` : '下载安装';
     dl.disabled = d.downloading;
     dl.onclick = () => {
@@ -1978,16 +2107,39 @@ function buildDictCard(d) {
   return card;
 }
 
+function patchDictDownloadProgress(d) {
+  const listEl = document.getElementById('dictList');
+  if (!listEl) return false;
+  let card = null;
+  const cards = listEl.querySelectorAll('.dict-card[data-id]');
+  for (let i = 0; i < cards.length; i++) {
+    if (cards[i].dataset.id === d.id) { card = cards[i]; break; }
+  }
+  if (!card) return false;
+  const fill = card.querySelector('.progress-fill');
+  if (!fill) return false;
+  fill.style.width = (d.download_progress || 0) + '%';
+  const statusEl = card.querySelector('.dl-status');
+  if (statusEl) statusEl.textContent = d.status_text || '';
+  const dlBtn = card.querySelector('.dl-btn');
+  if (dlBtn) {
+    dlBtn.disabled = true;
+    dlBtn.textContent = (consoleUiLang === 'en' ? 'Downloading ' : '下载中 ') + (d.download_progress || 0) + '%';
+  }
+  return true;
+}
+
 function renderDicts() {
   renderAddons();
   const el = document.getElementById('dictList');
-  el.innerHTML = '';
+  el.textContent = '';
 
   const groups = activeDictLang === 'all'
     ? DICT_GROUP_META
     : DICT_GROUP_META.filter(g => g.key === activeDictLang);
 
   let renderedAny = false;
+  const frag = document.createDocumentFragment();
   groups.forEach(g => {
     const items = (state.catalog || []).filter(d => classifyDictLang(d) === g.key);
     if (!items.length) return;
@@ -1996,20 +2148,25 @@ function renderDicts() {
       const hdr = document.createElement('div');
       hdr.style.cssText = 'font-size:12.5px;font-weight:650;color:var(--text-sec);margin:14px 0 8px 2px;';
       hdr.textContent = g.title;
-      el.appendChild(hdr);
+      frag.appendChild(hdr);
     }
-    items.forEach(d => el.appendChild(buildDictCard(d)));
+    items.forEach(d => frag.appendChild(buildDictCard(d)));
   });
 
   if (!renderedAny) {
     el.innerHTML = '<div class="empty">该分类下暂无词典，可点击右上角「导入本地词典」添加。</div>';
+  } else {
+    el.appendChild(frag);
   }
 }
 
-/* ===================== 生词本（文件夹分类 + 备注） ===================== */
+/* ===================== 生词本（文件夹分类 + 备注 + 分页懒渲染） ===================== */
+const VOCAB_PAGE_SIZE = 60;
 let activeVocabFolder = -1; // -1 = 全部, 0 = 未分类, >0 = 自定义文件夹 ID
 let editingNoteVocabId = 0;
 let renamingFolderId = 0;
+let vocabVisibleLimit = VOCAB_PAGE_SIZE;
+let lastVocabFiltered = [];
 
 function createNewFolderFromInput() {
   const inp = document.getElementById('newFolderInput');
@@ -2032,20 +2189,29 @@ function renderVocabFolders() {
   if (!box) return;
   const folders = state.vocab_folders || [];
   const allVocab = state.vocab || [];
-  const uncatCount = allVocab.filter(v => !v.folder_id || v.folder_id === 0).length;
+
+  // Single O(V) pass to compute counts for every folder
+  const folderCounts = new Map();
+  let uncatCount = 0;
+  for (let i = 0; i < allVocab.length; i++) {
+    const fid = allVocab[i].folder_id || 0;
+    if (!fid) uncatCount++;
+    else folderCounts.set(fid, (folderCounts.get(fid) || 0) + 1);
+  }
 
   // If the currently selected custom folder was deleted, fall back to All
   if (activeVocabFolder > 0 && !folders.some(f => f.id === activeVocabFolder)) {
     activeVocabFolder = -1;
   }
 
-  box.innerHTML = '';
+  box.textContent = '';
+  const frag = document.createDocumentFragment();
   const makeStaticRow = (id, label, count) => {
     const row = document.createElement('div');
     row.className = 'folder-row' + (activeVocabFolder === id ? ' active' : '');
     row.innerHTML = `<span class="folder-name">${escapeHtml(label)}</span><span class="folder-cnt">${count}</span>`;
-    row.onclick = () => { activeVocabFolder = id; renderVocab(); };
-    box.appendChild(row);
+    row.onclick = () => { activeVocabFolder = id; vocabVisibleLimit = VOCAB_PAGE_SIZE; renderVocab(); };
+    frag.appendChild(row);
   };
   makeStaticRow(-1, '全部生词', allVocab.length);
   makeStaticRow(0, '未分类', uncatCount);
@@ -2053,11 +2219,11 @@ function renderVocabFolders() {
   if (folders.length) {
     const sep = document.createElement('div');
     sep.style.cssText = 'height:1px;background:var(--border);margin:8px 2px;';
-    box.appendChild(sep);
+    frag.appendChild(sep);
   }
 
   folders.forEach((f, idx) => {
-    const cnt = allVocab.filter(v => v.folder_id === f.id).length;
+    const cnt = folderCounts.get(f.id) || 0;
     const row = document.createElement('div');
     row.className = 'folder-row' + (activeVocabFolder === f.id ? ' active' : '');
 
@@ -2079,7 +2245,7 @@ function renderVocabFolders() {
       };
       inp.onblur = commit;
       row.appendChild(inp);
-      box.appendChild(row);
+      frag.appendChild(row);
       setTimeout(() => { inp.focus(); inp.select(); }, 20);
       return;
     }
@@ -2136,9 +2302,197 @@ function renderVocabFolders() {
     cntEl.textContent = String(cnt);
     row.appendChild(cntEl);
 
-    row.onclick = () => { activeVocabFolder = f.id; renderVocab(); };
-    box.appendChild(row);
+    row.onclick = () => { activeVocabFolder = f.id; vocabVisibleLimit = VOCAB_PAGE_SIZE; renderVocab(); };
+    frag.appendChild(row);
   });
+  box.appendChild(frag);
+}
+
+function buildVocabCard(v, folders) {
+  const card = document.createElement('div');
+  card.className = 'card vocab-card';
+
+  const head = document.createElement('div');
+  head.className = 'vocab-card-head';
+
+  const wordWrap = document.createElement('div');
+  wordWrap.className = 'vocab-word-wrap';
+  wordWrap.innerHTML = `<span class="item-word">${escapeHtml(v.word)}</span>${v.phonetic ? `<span class="item-phonetic" style="margin-left:0;">/${escapeHtml(v.phonetic)}/</span>` : ''}`;
+  head.appendChild(wordWrap);
+
+  const acts = document.createElement('div');
+  acts.className = 'vocab-card-ops';
+
+  if (folders.length) {
+    const sel = document.createElement('select');
+    sel.style.cssText = 'height:28px;font-size:12px;max-width:130px;';
+    sel.title = '移动到文件夹';
+    const opt0 = document.createElement('option');
+    opt0.value = '0';
+    opt0.textContent = '未分类';
+    sel.appendChild(opt0);
+    folders.forEach(f => {
+      const opt = document.createElement('option');
+      opt.value = String(f.id);
+      opt.textContent = f.name;
+      sel.appendChild(opt);
+    });
+    sel.value = String(v.folder_id || 0);
+    sel.onchange = () => post({ action: 'move_vocab_to_folder', id: v.id, folder_id: parseInt(sel.value, 10) || 0 });
+    acts.appendChild(sel);
+  }
+
+  const noteBtn = document.createElement('button');
+  noteBtn.className = 'btn';
+  noteBtn.style.height = '28px';
+  noteBtn.textContent = v.note ? '改备注' : '加备注';
+  noteBtn.onclick = () => { editingNoteVocabId = (editingNoteVocabId === v.id) ? 0 : v.id; renderVocab(); };
+  acts.appendChild(noteBtn);
+
+  if (v.note) {
+    const delNoteBtn = document.createElement('button');
+    delNoteBtn.className = 'btn danger';
+    delNoteBtn.style.height = '28px';
+    delNoteBtn.textContent = '删备注';
+    delNoteBtn.onclick = () => {
+      openConfirmModal(
+        '删除备注',
+        `确定删除「${v.word}」的备注吗？`,
+        () => {
+          if (editingNoteVocabId === v.id) editingNoteVocabId = 0;
+          post({ action: 'update_vocab_note', id: v.id, note: '' });
+        }
+      );
+    };
+    acts.appendChild(delNoteBtn);
+  }
+
+  const del = document.createElement('button');
+  del.className = 'btn danger';
+  del.style.height = '28px';
+  del.textContent = '移除';
+  del.onclick = () => {
+    openConfirmModal(
+      '移除生词',
+      `确定从生词本中删除「${v.word}」吗？${v.note ? '该词条的备注也会一并删除。' : ''}`,
+      () => post({ action: 'remove_vocab', id: v.id })
+    );
+  };
+  acts.appendChild(del);
+
+  head.appendChild(acts);
+  card.appendChild(head);
+
+  const transEl = document.createElement('div');
+  transEl.className = 'item-trans';
+  transEl.style.marginTop = '0';
+  transEl.textContent = v.translation || '';
+  card.appendChild(transEl);
+
+  if (editingNoteVocabId === v.id) {
+    const ed = document.createElement('div');
+    ed.className = 'vocab-note-editor';
+    const ta = document.createElement('textarea');
+    ta.className = 'vocab-note-textarea';
+    ta.rows = 3;
+    ta.placeholder = '输入备注内容…';
+    ta.value = v.note || '';
+    const bar = document.createElement('div');
+    bar.className = 'vocab-note-actions';
+    const hint = document.createElement('span');
+    hint.style.cssText = 'font-size:11.5px;color:var(--text-sec);';
+    hint.textContent = 'Ctrl + Enter 保存 · Esc 取消';
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:flex;gap:6px;';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.className = 'btn';
+    cancelBtn.style.height = '28px';
+    cancelBtn.textContent = '取消';
+    const saveBtn = document.createElement('button');
+    saveBtn.className = 'btn primary';
+    saveBtn.style.height = '28px';
+    saveBtn.textContent = '保存';
+    const doSave = () => {
+      const nextNote = ta.value.trim();
+      if (!nextNote && v.note) {
+        openConfirmModal(
+          '删除备注',
+          `备注内容已清空，确定删除「${v.word}」的备注吗？`,
+          () => {
+            editingNoteVocabId = 0;
+            post({ action: 'update_vocab_note', id: v.id, note: '' });
+          }
+        );
+        return;
+      }
+      editingNoteVocabId = 0;
+      post({ action: 'update_vocab_note', id: v.id, note: nextNote });
+    };
+    saveBtn.onclick = doSave;
+    cancelBtn.onclick = () => { editingNoteVocabId = 0; renderVocab(); };
+    ta.onkeydown = (ev) => {
+      if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && !ev.isComposing) { ev.preventDefault(); doSave(); }
+      else if (ev.key === 'Escape') { editingNoteVocabId = 0; renderVocab(); }
+    };
+    btnRow.appendChild(cancelBtn);
+    btnRow.appendChild(saveBtn);
+    bar.appendChild(hint);
+    bar.appendChild(btnRow);
+    ed.appendChild(ta);
+    ed.appendChild(bar);
+    card.appendChild(ed);
+    setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 20);
+  } else if (v.note) {
+    const noteBox = document.createElement('div');
+    noteBox.className = 'item-note';
+    noteBox.style.marginTop = '0';
+    noteBox.textContent = '备注：' + v.note;
+    card.appendChild(noteBox);
+  }
+
+  const metaEl = document.createElement('div');
+  metaEl.className = 'item-meta';
+  metaEl.style.marginTop = '0';
+  metaEl.textContent = `${v.source_dict || ''}${v.source_dict ? ' · ' : ''}${fmtTime(v.created_at)}`;
+  card.appendChild(metaEl);
+
+  return card;
+}
+
+function updateVocabLoadMoreBar(el, shown, total, folders) {
+  let foot = document.getElementById('vocabLoadMoreBar');
+  if (shown >= total) {
+    if (foot) foot.remove();
+    return;
+  }
+  if (!foot) {
+    foot = document.createElement('div');
+    foot.id = 'vocabLoadMoreBar';
+    foot.style.cssText = 'text-align:center;padding:10px 0 4px;color:var(--text-sec);font-size:12.5px;';
+    el.appendChild(foot);
+  } else {
+    el.appendChild(foot);
+  }
+  foot.textContent = '';
+  const cnt = document.createElement('span');
+  cnt.textContent = consoleUiLang === 'en'
+    ? `Showing ${shown} / ${total}`
+    : `已显示 ${shown} / 共 ${total} 条`;
+  const btn = document.createElement('button');
+  btn.className = 'btn';
+  btn.style.marginLeft = '10px';
+  btn.textContent = '加载更多';
+  btn.onclick = () => {
+    const prev = vocabVisibleLimit;
+    vocabVisibleLimit += VOCAB_PAGE_SIZE;
+    const nextSlice = lastVocabFiltered.slice(prev, vocabVisibleLimit);
+    const frag = document.createDocumentFragment();
+    nextSlice.forEach(v => frag.appendChild(buildVocabCard(v, folders)));
+    el.insertBefore(frag, foot);
+    updateVocabLoadMoreBar(el, Math.min(vocabVisibleLimit, lastVocabFiltered.length), lastVocabFiltered.length, folders);
+  };
+  foot.appendChild(cnt);
+  foot.appendChild(btn);
 }
 
 function renderVocab() {
@@ -2153,218 +2507,100 @@ function renderVocab() {
       || (v.translation || '').toLowerCase().includes(q)
       || (v.note || '').toLowerCase().includes(q);
   });
+  lastVocabFiltered = list;
   const el = document.getElementById('vocabList');
-  el.innerHTML = '';
+  el.textContent = '';
   if (!list.length) {
     el.innerHTML = '<div class="empty">当前分类暂无生词，划词后点击「添加至生词本」或填写备注即可自动收藏。</div>';
     return;
   }
-  list.forEach(v => {
-    const card = document.createElement('div');
-    card.className = 'card vocab-card';
-
-    // Row 1: Word + Phonetic on left, Folder selector + Note + Remove on right (wraps cleanly on narrow windows)
-    const head = document.createElement('div');
-    head.className = 'vocab-card-head';
-
-    const wordWrap = document.createElement('div');
-    wordWrap.className = 'vocab-word-wrap';
-    wordWrap.innerHTML = `<span class="item-word">${escapeHtml(v.word)}</span>${v.phonetic ? `<span class="item-phonetic" style="margin-left:0;">/${escapeHtml(v.phonetic)}/</span>` : ''}`;
-    head.appendChild(wordWrap);
-
-    const acts = document.createElement('div');
-    acts.className = 'vocab-card-ops';
-
-    if (folders.length) {
-      const sel = document.createElement('select');
-      sel.style.cssText = 'height:28px;font-size:12px;max-width:130px;';
-      sel.title = '移动到文件夹';
-      const opt0 = document.createElement('option');
-      opt0.value = '0';
-      opt0.textContent = '未分类';
-      sel.appendChild(opt0);
-      folders.forEach(f => {
-        const opt = document.createElement('option');
-        opt.value = String(f.id);
-        opt.textContent = f.name;
-        sel.appendChild(opt);
-      });
-      sel.value = String(v.folder_id || 0);
-      sel.onchange = () => post({ action: 'move_vocab_to_folder', id: v.id, folder_id: parseInt(sel.value, 10) || 0 });
-      acts.appendChild(sel);
-    }
-
-    const noteBtn = document.createElement('button');
-    noteBtn.className = 'btn';
-    noteBtn.style.height = '28px';
-    noteBtn.textContent = v.note ? '改备注' : '加备注';
-    noteBtn.onclick = () => { editingNoteVocabId = (editingNoteVocabId === v.id) ? 0 : v.id; renderVocab(); };
-    acts.appendChild(noteBtn);
-
-    if (v.note) {
-      const delNoteBtn = document.createElement('button');
-      delNoteBtn.className = 'btn danger';
-      delNoteBtn.style.height = '28px';
-      delNoteBtn.textContent = '删备注';
-      delNoteBtn.onclick = () => {
-        openConfirmModal(
-          '删除备注',
-          `确定删除「${v.word}」的备注吗？`,
-          () => {
-            if (editingNoteVocabId === v.id) editingNoteVocabId = 0;
-            post({ action: 'update_vocab_note', id: v.id, note: '' });
-          }
-        );
-      };
-      acts.appendChild(delNoteBtn);
-    }
-
-    const del = document.createElement('button');
-    del.className = 'btn danger';
-    del.style.height = '28px';
-    del.textContent = '移除';
-    del.onclick = () => {
-      openConfirmModal(
-        '移除生词',
-        `确定从生词本中删除「${v.word}」吗？${v.note ? '该词条的备注也会一并删除。' : ''}`,
-        () => post({ action: 'remove_vocab', id: v.id })
-      );
-    };
-    acts.appendChild(del);
-
-    head.appendChild(acts);
-    card.appendChild(head);
-
-    // Row 2: Full-width translation
-    const transEl = document.createElement('div');
-    transEl.className = 'item-trans';
-    transEl.style.marginTop = '0';
-    transEl.textContent = v.translation || '';
-    card.appendChild(transEl);
-
-    // Row 3: Full-width note display or 3-row textarea editor
-    if (editingNoteVocabId === v.id) {
-      const ed = document.createElement('div');
-      ed.className = 'vocab-note-editor';
-      const ta = document.createElement('textarea');
-      ta.className = 'vocab-note-textarea';
-      ta.rows = 3;
-      ta.placeholder = '输入备注内容…';
-      ta.value = v.note || '';
-      const bar = document.createElement('div');
-      bar.className = 'vocab-note-actions';
-      const hint = document.createElement('span');
-      hint.style.cssText = 'font-size:11.5px;color:var(--text-sec);';
-      hint.textContent = 'Ctrl + Enter 保存 · Esc 取消';
-      const btnRow = document.createElement('div');
-      btnRow.style.cssText = 'display:flex;gap:6px;';
-      const cancelBtn = document.createElement('button');
-      cancelBtn.className = 'btn';
-      cancelBtn.style.height = '28px';
-      cancelBtn.textContent = '取消';
-      const saveBtn = document.createElement('button');
-      saveBtn.className = 'btn primary';
-      saveBtn.style.height = '28px';
-      saveBtn.textContent = '保存';
-      const doSave = () => {
-        const nextNote = ta.value.trim();
-        if (!nextNote && v.note) {
-          openConfirmModal(
-            '删除备注',
-            `备注内容已清空，确定删除「${v.word}」的备注吗？`,
-            () => {
-              editingNoteVocabId = 0;
-              post({ action: 'update_vocab_note', id: v.id, note: '' });
-            }
-          );
-          return;
-        }
-        editingNoteVocabId = 0;
-        post({ action: 'update_vocab_note', id: v.id, note: nextNote });
-      };
-      saveBtn.onclick = doSave;
-      cancelBtn.onclick = () => { editingNoteVocabId = 0; renderVocab(); };
-      ta.onkeydown = (ev) => {
-        if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && !ev.isComposing) { ev.preventDefault(); doSave(); }
-        else if (ev.key === 'Escape') { editingNoteVocabId = 0; renderVocab(); }
-      };
-      btnRow.appendChild(cancelBtn);
-      btnRow.appendChild(saveBtn);
-      bar.appendChild(hint);
-      bar.appendChild(btnRow);
-      ed.appendChild(ta);
-      ed.appendChild(bar);
-      card.appendChild(ed);
-      setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 20);
-    } else if (v.note) {
-      const noteBox = document.createElement('div');
-      noteBox.className = 'item-note';
-      noteBox.style.marginTop = '0';
-      noteBox.textContent = '备注：' + v.note;
-      card.appendChild(noteBox);
-    }
-
-    // Row 4: Metadata footer
-    const metaEl = document.createElement('div');
-    metaEl.className = 'item-meta';
-    metaEl.style.marginTop = '0';
-    metaEl.textContent = `${v.source_dict || ''}${v.source_dict ? ' · ' : ''}${fmtTime(v.created_at)}`;
-    card.appendChild(metaEl);
-
-    el.appendChild(card);
-  });
+  const page = list.slice(0, vocabVisibleLimit);
+  const frag = document.createDocumentFragment();
+  page.forEach(v => frag.appendChild(buildVocabCard(v, folders)));
+  el.appendChild(frag);
+  updateVocabLoadMoreBar(el, page.length, list.length, folders);
 }
 
-/* ===================== 查询历史（默认仅加载前20条 + 滚动动态加载 + 全量搜索） ===================== */
+/* ===================== 查询历史（默认仅加载前20条 + 增量追加 + 上限400条 + 被动滚动） ===================== */
+const HIST_MAX_ITEMS = 400;
 let histPaging = { items: [], total: 0, filter: '', loading: false };
+
+function buildHistoryCard(h) {
+  const card = document.createElement('div');
+  card.className = 'card list-item';
+  card.innerHTML = `
+    <div style="flex:1;min-width:0;">
+      <div class="item-word">${escapeHtml(h.query)}</div>
+      <div class="item-trans">${escapeHtml(h.summary)}</div>
+      <div class="item-meta">${escapeHtml(h.source_dict || '')} · ${fmtTime(h.created_at)}</div>
+    </div>
+  `;
+  const acts = document.createElement('div');
+  acts.className = 'actions';
+  const addV = document.createElement('button');
+  addV.className = 'btn';
+  addV.textContent = '加生词本';
+  addV.onclick = () => {
+    post({ action: 'add_vocab_from_history', word: h.query, translation: h.summary, source_dict: h.source_dict });
+    showToast('已加入生词本');
+  };
+  const del = document.createElement('button');
+  del.className = 'btn danger';
+  del.textContent = '删除';
+  del.onclick = () => post({ action: 'remove_history', id: h.id });
+  acts.appendChild(addV);
+  acts.appendChild(del);
+  card.appendChild(acts);
+  return card;
+}
+
+function updateHistoryFooter() {
+  const foot = document.getElementById('historyFooter');
+  const cntTxt = document.getElementById('historyCountText');
+  const moreBtn = document.getElementById('loadMoreHistBtn');
+  const len = histPaging.items.length;
+  if (!len) {
+    foot.style.display = 'none';
+    return;
+  }
+  foot.style.display = 'block';
+  const capTotal = Math.min(histPaging.total, HIST_MAX_ITEMS);
+  const hasMore = len < capTotal;
+  cntTxt.textContent = consoleUiLang === 'en'
+    ? `Loaded ${len} / ${histPaging.total}`
+    : `已加载 ${len} / 共 ${histPaging.total} 条`;
+  moreBtn.style.display = hasMore ? 'inline-flex' : 'none';
+  moreBtn.disabled = histPaging.loading;
+  moreBtn.textContent = histPaging.loading
+    ? (consoleUiLang === 'en' ? 'Loading…' : '加载中…')
+    : '加载更多';
+}
+
+function appendHistoryItems(newItems) {
+  const el = document.getElementById('historyList');
+  if (!el || !newItems || !newItems.length) {
+    updateHistoryFooter();
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  newItems.forEach(h => frag.appendChild(buildHistoryCard(h)));
+  el.appendChild(frag);
+  updateHistoryFooter();
+}
 
 function renderHistory() {
   const list = histPaging.items;
   const el = document.getElementById('historyList');
-  const foot = document.getElementById('historyFooter');
-  const cntTxt = document.getElementById('historyCountText');
-  const moreBtn = document.getElementById('loadMoreHistBtn');
-  el.innerHTML = '';
+  el.textContent = '';
   if (!list.length) {
     el.innerHTML = '<div class="empty">暂无匹配的查询历史记录。</div>';
-    foot.style.display = 'none';
+    document.getElementById('historyFooter').style.display = 'none';
     return;
   }
-  list.forEach(h => {
-    const card = document.createElement('div');
-    card.className = 'card list-item';
-    card.innerHTML = `
-      <div style="flex:1;min-width:0;">
-        <div class="item-word">${escapeHtml(h.query)}</div>
-        <div class="item-trans">${escapeHtml(h.summary)}</div>
-        <div class="item-meta">${escapeHtml(h.source_dict || '')} · ${fmtTime(h.created_at)}</div>
-      </div>
-    `;
-    const acts = document.createElement('div');
-    acts.className = 'actions';
-    const addV = document.createElement('button');
-    addV.className = 'btn';
-    addV.textContent = '加生词本';
-    addV.onclick = () => {
-      post({ action: 'add_vocab_from_history', word: h.query, translation: h.summary, source_dict: h.source_dict });
-      showToast('已加入生词本');
-    };
-    const del = document.createElement('button');
-    del.className = 'btn danger';
-    del.textContent = '删除';
-    del.onclick = () => post({ action: 'remove_history', id: h.id });
-    acts.appendChild(addV);
-    acts.appendChild(del);
-    card.appendChild(acts);
-    el.appendChild(card);
-  });
-
-  foot.style.display = 'block';
-  const hasMore = list.length < histPaging.total;
-  cntTxt.textContent = `已加载 ${list.length} / 共 ${histPaging.total} 条`;
-  moreBtn.style.display = hasMore ? 'inline-flex' : 'none';
-  moreBtn.disabled = histPaging.loading;
-  moreBtn.textContent = histPaging.loading ? '加载中…' : '加载更多';
+  const frag = document.createDocumentFragment();
+  list.forEach(h => frag.appendChild(buildHistoryCard(h)));
+  el.appendChild(frag);
+  updateHistoryFooter();
 }
 
 function requestNextHistoryPage(reset) {
@@ -2376,20 +2612,30 @@ function requestNextHistoryPage(reset) {
     post({ action: 'load_history', filter, offset: 0, limit: 20 });
     return;
   }
-  if (histPaging.loading || histPaging.items.length >= histPaging.total) return;
+  const capTotal = Math.min(histPaging.total, HIST_MAX_ITEMS);
+  if (histPaging.loading || histPaging.items.length >= capTotal) return;
   histPaging.loading = true;
-  renderHistory();
+  const moreBtn = document.getElementById('loadMoreHistBtn');
+  if (moreBtn) {
+    moreBtn.disabled = true;
+    moreBtn.textContent = consoleUiLang === 'en' ? 'Loading…' : '加载中…';
+  }
   post({ action: 'load_history', filter: histPaging.filter, offset: histPaging.items.length, limit: 20 });
 }
 
 document.getElementById('loadMoreHistBtn').onclick = () => requestNextHistoryPage(false);
+let histScrollRaf = 0;
 document.querySelector('.main').addEventListener('scroll', (e) => {
-  if (!document.getElementById('page-history').classList.contains('active')) return;
-  const m = e.target;
-  if (m.scrollTop + m.clientHeight >= m.scrollHeight - 80) {
-    requestNextHistoryPage(false);
-  }
-});
+  if (activeTab !== 'history' || histScrollRaf) return;
+  const target = e.currentTarget;
+  histScrollRaf = requestAnimationFrame(() => {
+    histScrollRaf = 0;
+    if (activeTab !== 'history') return;
+    if (target.scrollTop + target.clientHeight >= target.scrollHeight - 80) {
+      requestNextHistoryPage(false);
+    }
+  });
+}, { passive: true });
 
 let histSearchTimer = null;
 document.getElementById('histSearch').oninput = () => {
@@ -2422,8 +2668,8 @@ function populatePreferredSources() {
   sel.value = cur;
 }
 
-function renderConfig() {
-  const c = state.config || {};
+function applyGlobalConfig(c) {
+  c = c || {};
   if (c.theme === 'dark' || c.theme === 'light') {
     document.documentElement.setAttribute('data-theme', c.theme);
   } else {
@@ -2431,24 +2677,14 @@ function renderConfig() {
   }
   document.documentElement.classList.toggle('solid-bg', c.acrylic_enabled === false);
   document.documentElement.classList.toggle('no-anim', c.animations_enabled === false);
-  if (settingsDirty) return;
+  syncPlatformUi();
 
-  document.getElementById('cfg_trigger_hold').checked = !!c.trigger_hold;
-  document.getElementById('cfg_hold_ms').value = c.hold_duration_ms || 250;
-  document.getElementById('holdMsVal').textContent = c.hold_duration_ms || 250;
-  document.getElementById('cfg_trigger_hotkey').checked = !!c.trigger_hotkey;
-  document.getElementById('cfg_hotkey_mode').value = c.hotkey_mode || 'alt';
-  document.getElementById('cfg_trigger_middle').checked = !!c.trigger_middle_click;
-  document.getElementById('cfg_trigger_ctrl_click').checked = c.trigger_ctrl_click !== false;
-  document.getElementById('cfg_ctrl_click_mode').value = (c.ctrl_click_mode === 'sentence') ? 'sentence' : 'word';
-  document.getElementById('cfg_ocr_hotkey_enabled').checked = c.ocr_hotkey_enabled !== false;
-  document.getElementById('cfg_ocr_hotkey').value = c.ocr_hotkey || 'alt_s';
-  document.getElementById('cfg_ocr_chord_enabled').checked = c.ocr_chord_enabled !== false;
-  document.getElementById('cfg_ocr_provider').value = c.ocr_provider || 'winrt';
-  document.getElementById('cfg_ocr_api_key').value = c.ocr_api_key || '';
-  syncTriggerDots();
+  const targetLang = (c.ui_lang === 'en') ? 'en' : 'zh';
+  if (targetLang !== consoleUiLang) {
+    applyConsoleLang(targetLang);
+  }
 
-  // Sync Input Translation page bottom controls
+  // Always keep Input Translation page quick controls in sync
   const enterEn = c.enter_to_translate !== false;
   document.getElementById('enterTranslateChk').checked = enterEn;
   syncEnterPrompt();
@@ -2463,8 +2699,39 @@ function renderConfig() {
     geekBtn.textContent = '极客模式：' + (c.geek_mode ? '开' : '关');
     geekBtn.classList.toggle('primary', !!c.geek_mode);
   }
+  if (consoleUiLang === 'en') {
+    translateSubtree(incBtn);
+    translateSubtree(privBtn);
+    if (geekBtn) translateSubtree(geekBtn);
+  }
 
-  loadPersonalizeFromConfig(c.popup_style_json);
+  if (c.onboarding_done === false && !window._obOpenedOnce) {
+    window._obOpenedOnce = true;
+    openOnboarding(c.region || 'cn', c.online_engine || '');
+  }
+}
+
+function renderSettingsForm() {
+  const c = state.config || {};
+  syncPlatformUi();
+  if (settingsDirty) return;
+
+  document.getElementById('cfg_trigger_hold').checked = !!c.trigger_hold;
+  document.getElementById('cfg_hold_ms').value = c.hold_duration_ms || 250;
+  document.getElementById('holdMsVal').textContent = c.hold_duration_ms || 250;
+  document.getElementById('cfg_trigger_hotkey').checked = !!c.trigger_hotkey;
+  document.getElementById('cfg_hotkey_mode').value = c.hotkey_mode || 'alt';
+  document.getElementById('cfg_trigger_middle').checked = !!c.trigger_middle_click;
+  document.getElementById('cfg_trigger_ctrl_click').checked = c.trigger_ctrl_click !== false;
+  document.getElementById('cfg_ctrl_click_mode').value = (c.ctrl_click_mode === 'sentence') ? 'sentence' : 'word';
+  document.getElementById('cfg_ocr_hotkey_enabled').checked = c.ocr_hotkey_enabled !== false;
+  document.getElementById('cfg_ocr_hotkey').value = c.ocr_hotkey || 'alt_s';
+  document.getElementById('cfg_ocr_chord_enabled').checked = c.ocr_chord_enabled !== false;
+  const ocrSel = document.getElementById('cfg_ocr_provider');
+  const wantedOcr = c.ocr_provider || defaultOcrProvider();
+  ocrSel.value = Array.from(ocrSel.options).some(o => o.value === wantedOcr) ? wantedOcr : defaultOcrProvider();
+  document.getElementById('cfg_ocr_api_key').value = c.ocr_api_key || '';
+  syncTriggerDots();
 
   const fontSize = c.font_size || 14;
   document.getElementById('cfg_font_size').value = fontSize;
@@ -2475,7 +2742,6 @@ function renderConfig() {
   document.getElementById('cfg_incognito').checked = !!c.incognito_mode;
   document.getElementById('cfg_ui_lang').value = (c.ui_lang === 'en') ? 'en' : 'zh';
   document.getElementById('cfg_theme').value = c.theme || 'auto';
-  applyConsoleLang((c.ui_lang === 'en') ? 'en' : 'zh');
   document.getElementById('cfg_acrylic').checked = c.acrylic_enabled !== false;
   document.getElementById('cfg_online_fallback').checked = c.online_fallback !== false;
   document.getElementById('cfg_online_engine').value = c.online_engine || 'google';
@@ -2483,15 +2749,13 @@ function renderConfig() {
   document.getElementById('cfg_api_endpoint').value = c.api_endpoint || '';
   document.getElementById('cfg_api_key').value = c.api_key || '';
   document.getElementById('cfg_api_model').value = c.api_model || 'gpt-4o-mini';
-  focusSelectedSet = new Set((c.blacklist || []).map(x => String(x || '').trim()).filter(Boolean));
-  renderFocusApps();
+
+  const nextBl = (c.blacklist || []).map(x => String(x || '').trim()).filter(Boolean);
+  focusSelectedSet = new Set(nextBl);
+  renderFocusAppsIfNeeded();
   if (!installedAppsLoaded) {
     installedAppsLoaded = true;
     post({ action: 'list_installed_apps', force: false });
-  }
-  if (c.onboarding_done === false && !window._obOpenedOnce) {
-    window._obOpenedOnce = true;
-    openOnboarding(c.region || 'cn', c.online_engine || '');
   }
 }
 
@@ -2615,10 +2879,26 @@ document.getElementById('cfg_font_size').oninput = (e) => {
   document.getElementById('fontSizeVal').textContent = e.target.value + ' px';
 };
 
-/* ===================== 专注模式（已安装应用图标列表 + 手动进程） ===================== */
+/* ===================== 专注模式（已安装应用图标列表 + 手动进程，防重复解码） ===================== */
 let installedApps = [];
+let installedAppsVersion = 0;
 let installedAppsLoaded = false;
 let focusSelectedSet = new Set();
+let lastFocusAppsSig = '';
+
+function computeFocusAppsSig() {
+  const q = (document.getElementById('focusAppSearch').value || '').trim().toLowerCase();
+  const sel = Array.from(focusSelectedSet).map(s => s.toLowerCase()).sort().join(',');
+  return `${installedAppsVersion}|${sel}|${q}`;
+}
+
+function renderFocusAppsIfNeeded(force) {
+  if (activeTab !== 'settings') return;
+  const sig = computeFocusAppsSig();
+  if (!force && sig === lastFocusAppsSig) return;
+  lastFocusAppsSig = sig;
+  renderFocusApps();
+}
 
 function renderFocusApps() {
   const box = document.getElementById('focusAppsList');
@@ -2635,11 +2915,8 @@ function renderFocusApps() {
   });
   installedApps.forEach(a => merged.push(a));
 
-  const isSelected = (proc) => {
-    const low = (proc || '').toLowerCase();
-    for (const s of focusSelectedSet) { if (s.toLowerCase() === low) return true; }
-    return false;
-  };
+  const selectedLower = new Set(Array.from(focusSelectedSet).map(s => s.toLowerCase()));
+  const isSelected = (proc) => selectedLower.has((proc || '').toLowerCase());
   const toggleProc = (proc) => {
     const low = (proc || '').toLowerCase();
     let removed = false;
@@ -2648,11 +2925,10 @@ function renderFocusApps() {
     }
     if (!removed) focusSelectedSet.add(proc);
     setSettingsDirty(true);
-    renderFocusApps();
+    renderFocusAppsIfNeeded(true);
   };
 
   const filtered = merged.filter(a => !q || (a.name || '').toLowerCase().includes(q) || (a.proc || '').toLowerCase().includes(q));
-  // Selected apps stay at the top for quick review
   filtered.sort((a, b) => {
     const sa = isSelected(a.proc) ? 1 : 0;
     const sb = isSelected(b.proc) ? 1 : 0;
@@ -2660,31 +2936,34 @@ function renderFocusApps() {
     return (a.name || '').localeCompare(b.name || '');
   });
 
-  box.innerHTML = '';
+  box.textContent = '';
   if (!filtered.length) {
     box.innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:var(--text-sec);padding:12px 4px;">未找到匹配的软件，可点击「软件不在列表？」手动输入进程名。</div>';
     return;
   }
 
   const fallbackSvg = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23888" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/></svg>');
+  const frag = document.createDocumentFragment();
   filtered.forEach(app => {
     const checked = isSelected(app.proc);
     const item = document.createElement('label');
     item.className = 'focus-app-item' + (checked ? ' checked' : '');
     item.innerHTML = `
       <input type="checkbox" ${checked ? 'checked' : ''} style="accent-color:var(--accent);flex-shrink:0;">
-      <img class="focus-app-icon" src="${app.icon || fallbackSvg}" alt="">
+      <img class="focus-app-icon" src="${app.icon || fallbackSvg}" alt="" loading="lazy" decoding="async">
       <div class="focus-app-meta">
         <div class="focus-app-name" title="${escapeHtml(app.name)}">${escapeHtml(app.name)}</div>
         <div class="focus-app-proc" title="${escapeHtml(app.proc)}">${escapeHtml(app.proc)}</div>
       </div>`;
     item.querySelector('input').onchange = () => toggleProc(app.proc);
-    box.appendChild(item);
+    frag.appendChild(item);
   });
+  box.appendChild(frag);
 }
 
-document.getElementById('focusAppSearch').oninput = renderFocusApps;
+document.getElementById('focusAppSearch').oninput = () => renderFocusAppsIfNeeded(false);
 document.getElementById('refreshFocusAppsBtn').onclick = () => {
+  lastFocusAppsSig = '';
   document.getElementById('focusAppsList').innerHTML = '<div style="grid-column:1/-1;font-size:12.5px;color:var(--text-sec);padding:14px 4px;">正在重新扫描已安装应用列表…</div>';
   post({ action: 'list_installed_apps', force: true });
 };
@@ -2698,11 +2977,11 @@ function addManualFocusProc() {
   const inp = document.getElementById('manualProcInput');
   let v = (inp.value || '').trim();
   if (!v) { showToast('请输入进程名称'); inp.focus(); return; }
-  if (!/\.exe$/i.test(v)) v += '.exe';
+  if (currentPlatform() === 'windows' && !/\.exe$/i.test(v)) v += '.exe';
   focusSelectedSet.add(v);
   inp.value = '';
   setSettingsDirty(true);
-  renderFocusApps();
+  renderFocusAppsIfNeeded(true);
   showToast('已添加至专注模式列表，别忘了保存设置');
 }
 document.getElementById('addManualProcBtn').onclick = addManualFocusProc;
@@ -2778,16 +3057,19 @@ document.getElementById('updateInstallBtn').onclick = () => {
 };
 
 document.getElementById('hideToTrayBtn').onclick = () => {
+  stopPreviewAudio();
   post({ action: 'hide_to_tray' });
 };
 document.getElementById('modalCancelBtn').onclick = () => {
   document.getElementById('closeModal').style.display = 'none';
 };
 document.getElementById('modalTrayBtn').onclick = () => {
+  stopPreviewAudio();
   document.getElementById('closeModal').style.display = 'none';
   post({ action: 'hide_to_tray' });
 };
 document.getElementById('modalExitBtn').onclick = () => {
+  stopPreviewAudio();
   document.getElementById('closeModal').style.display = 'none';
   post({ action: 'exit_app' });
 };
@@ -2813,7 +3095,9 @@ document.getElementById('saveCfgBtn').onclick = () => {
       privacy_mode: !!(state.config && state.config.privacy_mode),
       enter_to_translate: document.getElementById('enterTranslateChk').checked,
       geek_mode: !!(state.config && state.config.geek_mode),
-      popup_style_json: JSON.stringify(collectPersonalizeStyle()),
+      popup_style_json: personalizeLoaded
+        ? JSON.stringify(collectPersonalizeStyle())
+        : ((state.config && state.config.popup_style_json) || ''),
       incognito_mode: document.getElementById('cfg_incognito').checked,
       ui_lang: document.getElementById('cfg_ui_lang').value,
       theme: document.getElementById('cfg_theme').value,
@@ -2835,7 +3119,30 @@ document.getElementById('saveCfgBtn').onclick = () => {
   showToast('设置已保存并立即生效');
 };
 
+let previewAudio = null;
+function stopPreviewAudio() {
+  if (previewAudio) {
+    try {
+      previewAudio.onended = null;
+      previewAudio.onerror = null;
+      previewAudio.pause();
+      previewAudio.removeAttribute('src');
+      previewAudio.src = '';
+    } catch (_) {}
+    previewAudio = null;
+  }
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch (_) {}
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopPreviewAudio();
+});
+window.addEventListener('pagehide', stopPreviewAudio);
+window.addEventListener('beforeunload', stopPreviewAudio);
+
 document.getElementById('testTtsBtn').onclick = () => {
+  stopPreviewAudio();
   const src = document.getElementById('cfg_tts_source').value || 'auto';
   const sample = 'pronunciation';
   const urls = {
@@ -2848,6 +3155,7 @@ document.getElementById('testTtsBtn').onclick = () => {
     google: 'https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=en&q=' + sample
   };
   const playFallback = () => {
+    stopPreviewAudio();
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(sample);
@@ -2861,15 +3169,20 @@ document.getElementById('testTtsBtn').onclick = () => {
   if (src === 'system') { playFallback(); return; }
   const url = urls[src] || urls.baidu;
   const a = new Audio(url);
-  a.onerror = playFallback;
-  a.play().catch(playFallback);
+  previewAudio = a;
+  a.onended = () => { if (previewAudio === a) stopPreviewAudio(); };
+  a.onerror = () => { if (previewAudio === a) playFallback(); };
+  a.play().catch(() => { if (previewAudio === a) playFallback(); });
 };
 
 document.getElementById('importDictBtn').onclick = () => post({ action: 'import_dict_dialog' });
 document.getElementById('exportCsvBtn').onclick = () => post({ action: 'export_vocab', format: 'csv' });
 document.getElementById('exportAnkiBtn').onclick = () => post({ action: 'export_vocab', format: 'anki' });
 document.getElementById('clearHistBtn').onclick = () => post({ action: 'clear_history' });
-document.getElementById('vocabSearch').oninput = renderVocab;
+document.getElementById('vocabSearch').oninput = () => {
+  vocabVisibleLimit = VOCAB_PAGE_SIZE;
+  renderVocab();
+};
 
 /* ===================== 个性化实时预览 ===================== */
 const DEFAULT_STYLE = {
@@ -2879,7 +3192,7 @@ const DEFAULT_STYLE = {
   bg_color: '#ffffff',
   bg_opacity: 14,
   en_font: '"Times New Roman", Times',
-  zh_font: '"PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI"',
+  zh_font: '"Segoe UI Variable Text", "Microsoft YaHei UI", "Noto Sans CJK SC", "WenQuanYi Micro Hei"',
   layout: 'standard',
   width: 372,
   max_height: 540,
@@ -2968,6 +3281,26 @@ function updatePersonalizePreview() {
 }
 
 let personalizeLoaded = false;
+let pvRafId = 0;
+
+function schedulePersonalizePreview() {
+  if (pvRafId) return;
+  pvRafId = requestAnimationFrame(() => {
+    pvRafId = 0;
+    updatePersonalizePreview();
+  });
+}
+
+function setSelectWithFallback(sel, val, fallback) {
+  if (!sel) return;
+  const target = val || fallback;
+  if (Array.from(sel.options).some(o => o.value === target)) {
+    sel.value = target;
+  } else {
+    sel.value = fallback;
+  }
+}
+
 function loadPersonalizeFromConfig(rawJson) {
   if (personalizeLoaded) return;
   personalizeLoaded = true;
@@ -2978,8 +3311,8 @@ function loadPersonalizeFromConfig(rawJson) {
   document.getElementById('ps_accent_color').value = s.accent_color;
   document.getElementById('ps_bg_color').value = s.bg_color;
   document.getElementById('ps_bg_opacity').value = s.bg_opacity;
-  document.getElementById('ps_en_font').value = s.en_font;
-  document.getElementById('ps_zh_font').value = s.zh_font;
+  setSelectWithFallback(document.getElementById('ps_en_font'), s.en_font, DEFAULT_STYLE.en_font);
+  setSelectWithFallback(document.getElementById('ps_zh_font'), s.zh_font, DEFAULT_STYLE.zh_font);
   document.getElementById('ps_layout').value = s.layout;
   document.getElementById('ps_width').value = s.width;
   document.getElementById('ps_max_height').value = s.max_height;
@@ -2995,10 +3328,22 @@ function loadPersonalizeFromConfig(rawJson) {
   updatePersonalizePreview();
 }
 
-document.getElementById('page-personalize').addEventListener('input', () => { updatePersonalizePreview(); setPersonalizeDirty(true); });
-document.getElementById('page-personalize').addEventListener('change', () => { updatePersonalizePreview(); setPersonalizeDirty(true); });
+const personalizePageEl = document.getElementById('page-personalize');
+personalizePageEl.addEventListener('input', () => { schedulePersonalizePreview(); setPersonalizeDirty(true); });
+personalizePageEl.addEventListener('change', () => { schedulePersonalizePreview(); setPersonalizeDirty(true); });
+personalizePageEl.addEventListener('pointerdown', (e) => {
+  if (e.target && e.target.type === 'range') {
+    document.getElementById('psPreviewCard').classList.add('dragging');
+  }
+});
+const endSliderDrag = () => {
+  const card = document.getElementById('psPreviewCard');
+  if (card) card.classList.remove('dragging');
+};
+window.addEventListener('pointerup', endSliderDrag, { passive: true });
+window.addEventListener('pointercancel', endSliderDrag, { passive: true });
 window.addEventListener('resize', () => {
-  if (document.getElementById('page-personalize').classList.contains('active')) updatePersonalizePreview();
+  if (activeTab === 'personalize') schedulePersonalizePreview();
 });
 document.getElementById('savePersonalizeBtn').onclick = () => {
   setPersonalizeDirty(false);
@@ -3098,6 +3443,13 @@ const EN_DICT = {
   '气泡与控制台的外观色彩': 'Color theme for popup and console',
   'Windows 11 毛玻璃透明质感': 'Windows 11 Acrylic & Mica Glass',
   '开启原生 Acrylic 桌面毛玻璃材质；关闭后切换为不透明纯色外观': 'Enable native Acrylic/Mica blur; disable for solid opaque background',
+  '窗口半透明质感（需桌面合成器支持）': 'Translucent Window Effect (Requires Compositor)',
+  '开启窗口半透明玻璃质感（需桌面合成器支持）；关闭后切换为不透明纯色外观': 'Enable translucent glass background (requires desktop compositor); disable for solid opaque background',
+  'Tesseract 本地离线 OCR（支持中英多语）': 'Tesseract Offline OCR (Multilingual)',
+  'Windows 本地神经 OCR（离线免费）': 'Windows Local Neural OCR (Offline Free)',
+  'RapidOCR PP-OCRv4（免费本地高精度）': 'RapidOCR PP-OCRv4 (Offline High Accuracy)',
+  'OCR.space 云端多语种 OCR（免配置）': 'OCR.space Cloud Multilingual OCR',
+  'AI 多模态视觉 OCR（手写/公式高精度）': 'AI Multimodal Vision OCR',
   '在线翻译回退与自定义引擎': 'Online Translation & Custom Engines',
   '长句或本地词典未命中时启用在线翻译': 'Online Fallback for Sentences / Misses',
   '优先使用上方已下载的离线词典，长句自动走在线翻译': 'Use offline dicts first; fall back to online engine for sentences',
@@ -3166,38 +3518,111 @@ const EN_DICT = {
 const EN_PLACEHOLDERS = {
   '搜索生词、释义或备注...': 'Search words, definitions, or notes...',
   '新建文件夹...': 'New folder...',
-  '搜索全部历史记录...': 'Search all history...'
+  '搜索全部历史记录...': 'Search all history...',
+  '搜索已安装软件或进程名...': 'Search installed apps or process names...',
+  '输入进程名称，例如 Photoshop.exe 或 cs2.exe': 'Enter process name, e.g. Photoshop.exe or cs2.exe',
+  '输入进程名称，例如 firefox、code 或 blender': 'Enter process name, e.g. firefox, code, or blender'
 };
 
-function translateDomTree() {
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+function translateTextNode(node) {
+  const parent = node.parentElement;
+  if (!parent || parent.tagName === 'SCRIPT' || parent.tagName === 'STYLE') return;
+  const raw = node.nodeValue;
+  const trimmed = raw.trim();
+  if (!trimmed) return;
+  if (node._zhOrig === undefined) {
+    if (EN_DICT[trimmed]) node._zhOrig = raw;
+  }
+  if (node._zhOrig !== undefined) {
+    const origTrim = node._zhOrig.trim();
+    const nextVal = (consoleUiLang === 'en' && EN_DICT[origTrim])
+      ? node._zhOrig.replace(origTrim, EN_DICT[origTrim])
+      : node._zhOrig;
+    if (node.nodeValue !== nextVal) node.nodeValue = nextVal;
+  }
+}
+
+function translatePlaceholderEl(el) {
+  if (!el || !el.getAttribute) return;
+  const ph = el.placeholder;
+  if (el.dataset.zhPh === undefined && EN_PLACEHOLDERS[ph]) {
+    el.dataset.zhPh = ph;
+  }
+  if (el.dataset.zhPh) {
+    const nextPh = consoleUiLang === 'en'
+      ? (EN_PLACEHOLDERS[el.dataset.zhPh] || el.dataset.zhPh)
+      : el.dataset.zhPh;
+    if (el.placeholder !== nextPh) el.placeholder = nextPh;
+  }
+}
+
+function translateSubtree(root) {
+  if (!root || !root.isConnected) return;
+  if (root.nodeType === Node.TEXT_NODE) {
+    translateTextNode(root);
+    return;
+  }
+  if (root.nodeType !== Node.ELEMENT_NODE) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let node;
   while ((node = walker.nextNode())) {
-    const parent = node.parentElement;
-    if (!parent || parent.tagName === 'SCRIPT' || parent.tagName === 'STYLE') continue;
-    const raw = node.nodeValue;
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    if (node._zhOrig === undefined) {
-      if (EN_DICT[trimmed]) node._zhOrig = raw;
-    }
-    if (node._zhOrig !== undefined) {
-      const origTrim = node._zhOrig.trim();
-      if (consoleUiLang === 'en' && EN_DICT[origTrim]) {
-        node.nodeValue = node._zhOrig.replace(origTrim, EN_DICT[origTrim]);
-      } else {
-        node.nodeValue = node._zhOrig;
+    translateTextNode(node);
+  }
+  if (root.tagName === 'INPUT' && root.hasAttribute('placeholder')) {
+    translatePlaceholderEl(root);
+  }
+  root.querySelectorAll('input[placeholder]').forEach(translatePlaceholderEl);
+}
+
+let i18nObsConnected = false;
+let i18nRafId = 0;
+const pendingI18nNodes = new Set();
+
+const _i18nObs = new MutationObserver((mutations) => {
+  if (consoleUiLang !== 'en') return;
+  for (let i = 0; i < mutations.length; i++) {
+    const added = mutations[i].addedNodes;
+    for (let j = 0; j < added.length; j++) {
+      const n = added[j];
+      if (n.nodeType === Node.ELEMENT_NODE || n.nodeType === Node.TEXT_NODE) {
+        pendingI18nNodes.add(n);
       }
     }
   }
-  document.querySelectorAll('input[placeholder]').forEach(el => {
-    if (el.dataset.zhPh === undefined && EN_PLACEHOLDERS[el.placeholder]) {
-      el.dataset.zhPh = el.placeholder;
+  if (!pendingI18nNodes.size || i18nRafId) return;
+  i18nRafId = requestAnimationFrame(() => {
+    i18nRafId = 0;
+    if (consoleUiLang !== 'en') {
+      pendingI18nNodes.clear();
+      return;
     }
-    if (el.dataset.zhPh) {
-      el.placeholder = consoleUiLang === 'en' ? (EN_PLACEHOLDERS[el.dataset.zhPh] || el.dataset.zhPh) : el.dataset.zhPh;
+    const batch = Array.from(pendingI18nNodes);
+    pendingI18nNodes.clear();
+    for (let i = 0; i < batch.length; i++) {
+      const n = batch[i];
+      if (!n.isConnected) continue;
+      // Skip if an ancestor is also in this batch
+      let cur = n.parentNode;
+      let covered = false;
+      while (cur) {
+        if (batch.indexOf(cur) !== -1) { covered = true; break; }
+        cur = cur.parentNode;
+      }
+      if (!covered) translateSubtree(n);
     }
   });
+});
+
+function setI18nObserverEnabled(enabled) {
+  if (enabled && !i18nObsConnected) {
+    _i18nObs.observe(document.body, { childList: true, subtree: true });
+    i18nObsConnected = true;
+  } else if (!enabled && i18nObsConnected) {
+    _i18nObs.disconnect();
+    i18nObsConnected = false;
+    pendingI18nNodes.clear();
+    if (i18nRafId) { cancelAnimationFrame(i18nRafId); i18nRafId = 0; }
+  }
 }
 
 function applyConsoleLang(lang) {
@@ -3206,18 +3631,21 @@ function applyConsoleLang(lang) {
   const toggleBtn = document.getElementById('uiLangToggleBtn');
   if (toggleBtn) toggleBtn.textContent = consoleUiLang === 'en' ? '中' : 'EN';
 
-  syncEnterPrompt();
-  if (state.catalog && state.catalog.length) renderDicts();
-  if (state.vocab) renderVocab();
-  if (histPaging && histPaging.items) renderHistory();
-  translateDomTree();
-}
+  // Disconnect observer during bulk translation; only keep connected in English mode
+  setI18nObserverEnabled(false);
 
-// Keep dynamically rendered buttons/lists translated automatically in English mode
-const _i18nObs = new MutationObserver(() => {
-  if (consoleUiLang === 'en') translateDomTree();
-});
-_i18nObs.observe(document.body, { childList: true, subtree: true });
+  syncEnterPrompt();
+  dirtyTabs.add('dicts');
+  dirtyTabs.add('vocab');
+  dirtyTabs.add('history');
+  dirtyTabs.add('settings');
+  renderTabIfDirty(activeTab);
+  translateSubtree(document.body);
+
+  if (consoleUiLang === 'en') {
+    setI18nObserverEnabled(true);
+  }
+}
 
 document.getElementById('uiLangToggleBtn').onclick = () => {
   const next = consoleUiLang === 'en' ? 'zh' : 'en';
@@ -3233,80 +3661,123 @@ document.getElementById('uiLangToggleBtn').onclick = () => {
   renderTranslate();
 })();
 
-if (window.chrome && window.chrome.webview) {
-  window.chrome.webview.addEventListener('message', (ev) => {
-    const msg = ev.data;
-    if (!msg) return;
-    if (msg.type === 'confirm_close') {
-      document.getElementById('closeModal').style.display = 'flex';
-    } else if (msg.type === 'state') {
-      state = msg;
-      if (msg.app_version) {
-        const sv = document.getElementById('sidebarVerText');
-        const stv = document.getElementById('settingsVerText');
-        if (sv) sv.textContent = 'v' + msg.app_version;
-        if (stv) stv.textContent = 'v' + msg.app_version;
-      }
-      renderDicts();
-      renderVocab();
-      if (!histPaging.filter) {
-        histPaging.items = msg.history || [];
-        histPaging.total = msg.history_total != null ? msg.history_total : histPaging.items.length;
-        histPaging.loading = false;
-        renderHistory();
-      }
-      renderConfig();
-    } else if (msg.type === 'history_page') {
-      if ((msg.filter || '') !== histPaging.filter) return;
-      histPaging.loading = false;
-      histPaging.total = msg.total || 0;
-      if ((msg.offset || 0) === 0) {
-        histPaging.items = msg.items || [];
-      } else {
-        histPaging.items = histPaging.items.concat(msg.items || []);
-      }
-      renderHistory();
-    } else if (msg.type === 'input_result') {
-      translateView.loading = false;
-      translateView.result = msg;
-      translateView.query = msg.query || translateView.query;
-      translateView.tab = 0;
-      renderTranslate();
-    } else if (msg.type === 'download_progress') {
-      const d = state.catalog.find(x => x.id === msg.id);
-      if (d) {
-        d.downloading = !msg.done;
-        d.download_progress = msg.progress;
-        d.status_text = msg.status;
-        renderDicts();
-      }
-      if (msg.done) showToast(msg.ok ? '词典安装完成' : msg.status);
-    } else if (msg.type === 'installed_apps') {
-      installedApps = msg.apps || [];
-      renderFocusApps();
-    } else if (msg.type === 'update_result') {
-      if (msg.ok && msg.has_update) {
-        latestUpdateInfo = msg;
-        const badge = document.getElementById('updateBadge');
-        if (badge) { badge.style.display = 'inline-block'; badge.textContent = 'v' + msg.latest_version; }
-      }
-      if (!msg.silent) {
-        openUpdateModal(msg);
-      }
-    } else if (msg.type === 'update_progress') {
-      document.getElementById('updateProgWrap').style.display = 'block';
-      document.getElementById('updateProgText').textContent = msg.ok ? msg.stage : (msg.error || msg.stage || '下载中…');
-      document.getElementById('updateProgFill').style.width = (msg.progress || 0) + '%';
-      if (msg.done && !msg.ok) {
-        const btn = document.getElementById('updateInstallBtn');
-        btn.disabled = false;
-        btn.textContent = '重试下载';
-        showToast(msg.error || '更新下载失败');
-      }
-    } else if (msg.type === 'toast') {
-      showToast(msg.message);
+function handleNativeMessage(msg) {
+  if (!msg) return;
+  if (msg.type === 'confirm_close') {
+    document.getElementById('closeModal').style.display = 'flex';
+  } else if (msg.type === 'state') {
+    state = msg;
+    if (msg.app_version) {
+      const sv = document.getElementById('sidebarVerText');
+      const stv = document.getElementById('settingsVerText');
+      if (sv) sv.textContent = 'v' + msg.app_version;
+      if (stv) stv.textContent = 'v' + msg.app_version;
     }
-  });
+    applyGlobalConfig(msg.config || {});
+    dirtyTabs.add('dicts');
+    dirtyTabs.add('vocab');
+    dirtyTabs.add('settings');
+    if (!personalizeLoaded) dirtyTabs.add('personalize');
+    if (!histPaging.filter) {
+      histPaging.items = (msg.history || []).slice(0, HIST_MAX_ITEMS);
+      histPaging.total = msg.history_total != null ? msg.history_total : histPaging.items.length;
+      histPaging.loading = false;
+      dirtyTabs.add('history');
+    }
+    renderTabIfDirty(activeTab);
+  } else if (msg.type === 'history_page') {
+    if ((msg.filter || '') !== histPaging.filter) return;
+    histPaging.loading = false;
+    histPaging.total = msg.total || 0;
+    const incoming = msg.items || [];
+    if ((msg.offset || 0) === 0) {
+      histPaging.items = incoming.slice(0, HIST_MAX_ITEMS);
+      if (activeTab === 'history') {
+        dirtyTabs.delete('history');
+        renderHistory();
+      } else {
+        dirtyTabs.add('history');
+      }
+    } else {
+      const room = Math.max(0, HIST_MAX_ITEMS - histPaging.items.length);
+      const added = incoming.slice(0, room);
+      if (added.length) histPaging.items = histPaging.items.concat(added);
+      if (activeTab === 'history') {
+        dirtyTabs.delete('history');
+        appendHistoryItems(added);
+      } else {
+        dirtyTabs.add('history');
+      }
+    }
+  } else if (msg.type === 'input_result') {
+    translateView.loading = false;
+    translateView.result = msg;
+    translateView.query = msg.query || translateView.query;
+    translateView.tab = 0;
+    renderTranslate();
+  } else if (msg.type === 'download_progress') {
+    const d = (state.catalog || []).find(x => x.id === msg.id);
+    if (d) {
+      d.downloading = !msg.done;
+      d.download_progress = msg.progress;
+      d.status_text = msg.status;
+      if (!msg.done) {
+        if (activeTab === 'dicts') {
+          if (!patchDictDownloadProgress(d)) renderDicts();
+        } else {
+          dirtyTabs.add('dicts');
+        }
+      } else {
+        dirtyTabs.add('dicts');
+        if (activeTab === 'dicts') renderTabIfDirty('dicts');
+      }
+    }
+    if (msg.done) showToast(msg.ok ? '词典安装完成' : msg.status);
+  } else if (msg.type === 'installed_apps') {
+    installedApps = msg.apps || [];
+    installedAppsVersion++;
+    if (activeTab === 'settings') {
+      renderFocusAppsIfNeeded(false);
+    } else {
+      dirtyTabs.add('settings');
+    }
+  } else if (msg.type === 'update_result') {
+    if (msg.ok && msg.has_update) {
+      latestUpdateInfo = msg;
+      const badge = document.getElementById('updateBadge');
+      if (badge) { badge.style.display = 'inline-block'; badge.textContent = 'v' + msg.latest_version; }
+    }
+    if (!msg.silent) {
+      openUpdateModal(msg);
+    }
+  } else if (msg.type === 'update_progress') {
+    document.getElementById('updateProgWrap').style.display = 'block';
+    document.getElementById('updateProgText').textContent = msg.ok ? msg.stage : (msg.error || msg.stage || '下载中…');
+    document.getElementById('updateProgFill').style.width = (msg.progress || 0) + '%';
+    if (msg.done && !msg.ok) {
+      const btn = document.getElementById('updateInstallBtn');
+      btn.disabled = false;
+      btn.textContent = '重试下载';
+      showToast(msg.error || '更新下载失败');
+    }
+  } else if (msg.type === 'toast') {
+    showToast(msg.message);
+  }
+}
+
+window.__winkupReceive = (payload) => {
+  try {
+    const msg = (typeof payload === 'string') ? JSON.parse(payload) : payload;
+    handleNativeMessage(msg);
+  } catch (_) {}
+};
+
+if (window.chrome && window.chrome.webview) {
+  window.chrome.webview.addEventListener('message', (ev) => handleNativeMessage(ev.data));
+}
+
+if ((window.chrome && window.chrome.webview) ||
+    (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.winkup)) {
   post({ action: 'get_state' });
 }
 </script>

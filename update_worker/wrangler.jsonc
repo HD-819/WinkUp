@@ -1,6 +1,12 @@
 {
   "name": "winkup-update",
-  "compatibility_date": "2025-01-01",
+  "compatibility_date": "2027-01-02",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
   "assets": {
     "directory": "./public"
   },

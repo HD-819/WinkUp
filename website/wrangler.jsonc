@@ -1,0 +1,19 @@
+{
+  "name": "winkup",
+  "compatibility_date": "2027-01-02",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "assets": {
+    "directory": "."
+  },
+  "routes": [
+    {
+      "pattern": "winkup.funcdle.win",
+      "custom_domain": true
+    }
+  ]
+}

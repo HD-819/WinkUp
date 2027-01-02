@@ -18,6 +18,13 @@ void Storage::close() {
     }
 }
 
+void Storage::trim_memory() {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!db_) return;
+    exec_sql("PRAGMA wal_checkpoint(PASSIVE);");
+    sqlite3_db_release_memory(db_);
+}
+
 bool Storage::exec_sql(const char* sql) {
     char* err = nullptr;
     int rc = sqlite3_exec(db_, sql, nullptr, nullptr, &err);
@@ -32,6 +39,7 @@ bool Storage::init(const std::string& db_path) {
     }
     exec_sql("PRAGMA journal_mode=WAL;");
     exec_sql("PRAGMA synchronous=NORMAL;");
+    exec_sql("PRAGMA cache_size=-512;");
 
     const char* schema = R"SQL(
         CREATE TABLE IF NOT EXISTS kv_config (
@@ -82,29 +90,39 @@ bool Storage::init(const std::string& db_path) {
     if (ok) {
         // Migrate existing vocabulary tables that predate folder_id (ignore error if column already exists)
         exec_sql("ALTER TABLE vocabulary ADD COLUMN folder_id INTEGER NOT NULL DEFAULT 0;");
-        // Clean up any legacy meaningless punctuation/symbol-only history rows
-        std::vector<int64_t> bad_ids;
-        sqlite3_stmt* s = nullptr;
-        if (sqlite3_prepare_v2(db_, "SELECT id, query FROM history;", -1, &s, nullptr) == SQLITE_OK) {
-            while (sqlite3_step(s) == SQLITE_ROW) {
-                int64_t id = sqlite3_column_int64(s, 0);
-                const char* q = reinterpret_cast<const char*>(sqlite3_column_text(s, 1));
-                if (!q || !utf::is_meaningful_query(q)) bad_ids.push_back(id);
-            }
-            sqlite3_finalize(s);
+
+        // One-time cleanup of legacy meaningless punctuation/symbol-only history rows
+        bool already_cleaned = false;
+        sqlite3_stmt* flag_stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT v FROM kv_config WHERE k='history_cleaned_v1';", -1, &flag_stmt, nullptr) == SQLITE_OK) {
+            if (sqlite3_step(flag_stmt) == SQLITE_ROW) already_cleaned = true;
+            sqlite3_finalize(flag_stmt);
         }
-        if (!bad_ids.empty()) {
-            exec_sql("BEGIN TRANSACTION;");
-            sqlite3_stmt* del = nullptr;
-            if (sqlite3_prepare_v2(db_, "DELETE FROM history WHERE id=?;", -1, &del, nullptr) == SQLITE_OK) {
-                for (int64_t id : bad_ids) {
-                    sqlite3_reset(del);
-                    sqlite3_bind_int64(del, 1, id);
-                    sqlite3_step(del);
+        if (!already_cleaned) {
+            std::vector<int64_t> bad_ids;
+            sqlite3_stmt* s = nullptr;
+            if (sqlite3_prepare_v2(db_, "SELECT id, query FROM history;", -1, &s, nullptr) == SQLITE_OK) {
+                while (sqlite3_step(s) == SQLITE_ROW) {
+                    int64_t id = sqlite3_column_int64(s, 0);
+                    const char* q = reinterpret_cast<const char*>(sqlite3_column_text(s, 1));
+                    if (!q || !utf::is_meaningful_query(q)) bad_ids.push_back(id);
                 }
-                sqlite3_finalize(del);
+                sqlite3_finalize(s);
             }
-            exec_sql("COMMIT;");
+            if (!bad_ids.empty()) {
+                exec_sql("BEGIN TRANSACTION;");
+                sqlite3_stmt* del = nullptr;
+                if (sqlite3_prepare_v2(db_, "DELETE FROM history WHERE id=?;", -1, &del, nullptr) == SQLITE_OK) {
+                    for (int64_t id : bad_ids) {
+                        sqlite3_reset(del);
+                        sqlite3_bind_int64(del, 1, id);
+                        sqlite3_step(del);
+                    }
+                    sqlite3_finalize(del);
+                }
+                exec_sql("COMMIT;");
+            }
+            exec_sql("INSERT INTO kv_config(k, v) VALUES('history_cleaned_v1', '1') ON CONFLICT(k) DO UPDATE SET v='1';");
         }
     }
     return ok;
@@ -208,7 +226,7 @@ bool Storage::save_config(const AppConfig& cfg) {
         {"api_model", cfg.api_model},
         {"blacklist", cfg.blacklist}
     };
-    std::string dump = j.dump();
+    std::string dump = j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 
     sqlite3_stmt* stmt = nullptr;
     const char* sql = "INSERT INTO kv_config(k, v) VALUES('app_config', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v;";
@@ -228,11 +246,15 @@ std::vector<Storage::InstalledDictMeta> Storage::list_installed_dicts() {
     const char* sql = "SELECT id, name, lang_pair, file_path, entry_count, enabled, priority FROM installed_dicts ORDER BY priority ASC, name ASC;";
     if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) == SQLITE_OK) {
         while (sqlite3_step(stmt) == SQLITE_ROW) {
+            auto col = [&](int idx) -> std::string {
+                const char* t = reinterpret_cast<const char*>(sqlite3_column_text(stmt, idx));
+                return t ? t : "";
+            };
             InstalledDictMeta m;
-            m.id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-            m.name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-            m.lang_pair = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
-            m.file_path = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+            m.id = col(0);
+            m.name = col(1);
+            m.lang_pair = col(2);
+            m.file_path = col(3);
             m.entry_count = sqlite3_column_int(stmt, 4);
             m.enabled = sqlite3_column_int(stmt, 5) != 0;
             m.priority = sqlite3_column_int(stmt, 6);
@@ -606,16 +628,20 @@ std::string Storage::export_vocab_csv() {
 
 std::string Storage::export_vocab_anki_tsv() {
     auto items = list_vocab("", 10000);
+    auto clean_tsv = [](std::string s) {
+        s.erase(std::remove(s.begin(), s.end(), '\r'), s.end());
+        std::replace(s.begin(), s.end(), '\n', ' ');
+        std::replace(s.begin(), s.end(), '\t', ' ');
+        return s;
+    };
     std::ostringstream oss;
     for (const auto& v : items) {
-        std::string trans = v.translation;
-        std::replace(trans.begin(), trans.end(), '\n', ' ');
-        std::replace(trans.begin(), trans.end(), '\t', ' ');
-        std::string note = v.note;
-        std::replace(note.begin(), note.end(), '\n', ' ');
-        std::replace(note.begin(), note.end(), '\t', ' ');
-        oss << v.word << "\t"
-            << (v.phonetic.empty() ? "" : "[" + v.phonetic + "] ") << trans
+        std::string word = clean_tsv(v.word);
+        std::string phon = clean_tsv(v.phonetic);
+        std::string trans = clean_tsv(v.translation);
+        std::string note = clean_tsv(v.note);
+        oss << word << "\t"
+            << (phon.empty() ? "" : "[" + phon + "] ") << trans
             << (note.empty() ? "" : " | 备注: " + note) << "\n";
     }
     return oss.str();

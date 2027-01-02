@@ -1,10 +1,14 @@
 #include "webview_host.h"
 #include "utf_util.h"
 #include "resource.h"
+#include "../third_party/webview2/WebView2EnvironmentOptions.h"
 #include <dwmapi.h>
+#include <psapi.h>
+#include <wrl/implements.h>
 #include <atomic>
 #include <cstdlib>
 #include <thread>
+#include <vector>
 
 constexpr UINT WM_APP_VSYNC_TICK = WM_APP + 55;
 
@@ -68,6 +72,109 @@ private:
     Fn fn_;
 };
 
+class TrySuspendCompletedHandler : public ICoreWebView2TrySuspendCompletedHandler {
+public:
+    using Fn = std::function<HRESULT(HRESULT, BOOL)>;
+    explicit TrySuspendCompletedHandler(Fn fn) : fn_(std::move(fn)) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        if (riid == __uuidof(IUnknown) || riid == __uuidof(ICoreWebView2TrySuspendCompletedHandler)) {
+            *ppv = this; AddRef(); return S_OK;
+        }
+        *ppv = nullptr; return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++ref_; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG r = --ref_; if (!r) delete this; return r; }
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT res, BOOL is_successful) override { return fn_(res, is_successful); }
+private:
+    std::atomic<ULONG> ref_{1};
+    Fn fn_;
+};
+
+// Single shared WebView2 environment across Popup & Console (STA UI thread only)
+ComPtr<ICoreWebView2Environment> g_shared_env;
+bool g_env_creating = false;
+std::vector<std::function<void(HRESULT, ICoreWebView2Environment*)>> g_env_waiters;
+
+void notify_env_waiters(HRESULT hr, ICoreWebView2Environment* env) {
+    auto waiters = std::move(g_env_waiters);
+    g_env_waiters.clear();
+    for (auto& w : waiters) {
+        if (w) w(hr, env);
+    }
+}
+
+void request_shared_environment(const std::wstring& user_data_dir,
+                                std::function<void(HRESULT, ICoreWebView2Environment*)> cb) {
+    if (g_shared_env) {
+        cb(S_OK, g_shared_env.Get());
+        return;
+    }
+    g_env_waiters.push_back(std::move(cb));
+    if (g_env_creating) return;
+    g_env_creating = true;
+
+    auto start_fallback = [user_data_dir]() {
+        auto* fb_cb = new EnvCompletedHandler([](HRESULT hr2, ICoreWebView2Environment* env2) -> HRESULT {
+            g_env_creating = false;
+            if (SUCCEEDED(hr2) && env2) g_shared_env = env2;
+            notify_env_waiters(hr2, g_shared_env.Get());
+            return S_OK;
+        });
+        HRESULT hr_fb = CreateCoreWebView2EnvironmentWithOptions(nullptr, user_data_dir.c_str(), nullptr, fb_cb);
+        fb_cb->Release();
+        if (FAILED(hr_fb)) {
+            g_env_creating = false;
+            notify_env_waiters(hr_fb, nullptr);
+        }
+    };
+
+    auto opts = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+    if (opts) {
+        opts->put_AdditionalBrowserArguments(
+            L"--renderer-process-limit=1 "
+            L"--disable-background-networking "
+            L"--disable-component-update "
+            L"--disable-domain-reliability "
+            L"--disable-features=Translate,msSmartScreenProtection,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion "
+            L"--disk-cache-size=4194304 "
+            L"--media-cache-size=4194304 "
+            L"--js-flags=--max-old-space-size=48");
+        // Ensure compatibility across all installed Evergreen WebView2 Runtime versions
+        opts->put_TargetCompatibleBrowserVersion(L"86.0.616.0");
+    }
+
+    auto* env_cb = new EnvCompletedHandler([start_fallback](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
+        if (SUCCEEDED(hr) && env) {
+            g_shared_env = env;
+            g_env_creating = false;
+            notify_env_waiters(hr, g_shared_env.Get());
+            return S_OK;
+        }
+        // Retry once with default options if custom environment options were rejected
+        start_fallback();
+        return S_OK;
+    });
+
+    HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
+        nullptr, user_data_dir.c_str(), opts.Get(), env_cb);
+    env_cb->Release();
+    if (FAILED(hr)) {
+        start_fallback();
+    }
+}
+
+void trim_pid_working_set(DWORD pid) {
+    if (pid == 0) return;
+    HANDLE hp = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION, FALSE, pid);
+    if (!hp) hp = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hp) hp = OpenProcess(PROCESS_SET_QUOTA, FALSE, pid);
+    if (hp) {
+        SetProcessWorkingSetSizeEx(hp, static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1), 0);
+        EmptyWorkingSet(hp);
+        CloseHandle(hp);
+    }
+}
+
 bool is_system_dark_mode() {
     DWORD val = 1, sz = sizeof(val);
     if (RegGetValueW(HKEY_CURRENT_USER,
@@ -84,9 +191,52 @@ WebViewWindow::~WebViewWindow() {
     destroy();
 }
 
+void WebViewWindow::release_shared_environment() {
+    g_env_waiters.clear();
+    g_env_creating = false;
+    g_shared_env.Reset();
+}
+
+void WebViewWindow::trim_process_working_sets() {
+    HANDLE self = GetCurrentProcess();
+    SetProcessWorkingSetSizeEx(self, static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1), 0);
+    EmptyWorkingSet(self);
+
+    if (g_shared_env) {
+        ComPtr<ICoreWebView2Environment8> env8;
+        if (SUCCEEDED(g_shared_env.As(&env8)) && env8) {
+            ComPtr<ICoreWebView2ProcessInfoCollection> infos;
+            if (SUCCEEDED(env8->GetProcessInfos(&infos)) && infos) {
+                UINT32 count = 0;
+                if (SUCCEEDED(infos->get_Count(&count))) {
+                    for (UINT32 i = 0; i < count; ++i) {
+                        ComPtr<ICoreWebView2ProcessInfo> info;
+                        if (SUCCEEDED(infos->GetValueAtIndex(i, &info)) && info) {
+                            INT32 pid = 0;
+                            if (SUCCEEDED(info->get_ProcessId(&pid)) && pid > 0) {
+                                trim_pid_working_set(static_cast<DWORD>(pid));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 void WebViewWindow::destroy() {
+    if (alive_) alive_->store(false);
     stop_vsync_bloom();
+    if (bloom_sync_) bloom_sync_->alive.store(false);
+
+    awaiting_bloom_.store(false);
+    pending_noanim_show_.store(false);
     ready_ = false;
+    suspended_ = false;
+    suspending_ = false;
+    want_resume_ = false;
+    pending_msg_.clear();
+
     if (webview_ && msg_token_.value != 0) {
         webview_->remove_WebMessageReceived(msg_token_);
         msg_token_.value = 0;
@@ -96,9 +246,8 @@ void WebViewWindow::destroy() {
         controller_.Reset();
     }
     webview_.Reset();
-    if (hwnd_) {
-        HWND h = hwnd_;
-        hwnd_ = nullptr;
+    HWND h = hwnd_.exchange(nullptr);
+    if (h && IsWindow(h)) {
         DestroyWindow(h);
     }
 }
@@ -136,8 +285,25 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             EndPaint(hwnd, &ps);
             return 0;
         }
+        case WM_DPICHANGED:
+            if (!is_popup_) {
+                const RECT* suggested = reinterpret_cast<const RECT*>(lp);
+                if (suggested) {
+                    SetWindowPos(hwnd, nullptr,
+                                 suggested->left, suggested->top,
+                                 suggested->right - suggested->left,
+                                 suggested->bottom - suggested->top,
+                                 SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                sync_bounds();
+                if (controller_) controller_->NotifyParentWindowPositionChanged();
+                return 0;
+            }
+            break;
         case WM_APP_VSYNC_TICK:
-            if (is_popup_ && animating_.load()) {
+            if (is_popup_ && bloom_sync_ && bloom_sync_->animating.load()) {
+                HWND h = hwnd_.load();
+                if (!h) return 0;
                 LARGE_INTEGER now{};
                 QueryPerformanceCounter(&now);
                 double elapsed_ms = static_cast<double>(now.QuadPart - anim_start_qpc_) * 1000.0 / static_cast<double>(qpc_freq_);
@@ -151,7 +317,7 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 int cur_w = anim_start_w_ + static_cast<int>((anim_target_w_ - anim_start_w_) * ease + 0.5);
                 int cur_h = anim_start_h_ + static_cast<int>((anim_target_h_ - anim_start_h_) * ease + 0.5);
                 // Skip sync_bounds() mid-animation: avoids WebView2 GPU swapchain reallocation & DOM reflow
-                SetWindowPos(hwnd_, HWND_TOPMOST, cur_x, cur_y, cur_w, cur_h,
+                SetWindowPos(h, HWND_TOPMOST, cur_x, cur_y, cur_w, cur_h,
                              SWP_NOACTIVATE | SWP_NOOWNERZORDER);
                 if (t >= 1.0) {
                     stop_vsync_bloom();
@@ -166,16 +332,19 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_TIMER:
             if (is_popup_ && wp == 98) {
-                // If WebView2 is still cold-initializing (Ultra-Light mode), defer fallback timer until ready
+                HWND h = hwnd_.load();
+                if (!h) return 0;
+                // If WebView2 is still cold-initializing, defer fallback timer until ready
                 if (!ready_) {
-                    SetTimer(hwnd_, 98, 120, nullptr);
+                    SetTimer(h, 98, 120, nullptr);
                     return 0;
                 }
                 // Safety fallback if no resize message arrived within 120ms
-                KillTimer(hwnd_, 98);
+                KillTimer(h, 98);
                 if (pending_noanim_show_.load()) {
                     pending_noanim_show_.store(false);
-                    SetWindowPos(hwnd_, HWND_TOPMOST, pending_x_, pending_y_, pending_w_, pending_h_,
+                    resume_if_suspended();
+                    SetWindowPos(h, HWND_TOPMOST, pending_x_, pending_y_, pending_w_, pending_h_,
                                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     sync_bounds();
                     if (controller_) {
@@ -186,7 +355,8 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     post_json("{\"type\":\"reveal\"}");
                 } else if (awaiting_bloom_.load()) {
                     awaiting_bloom_.store(false);
-                    SetWindowPos(hwnd_, HWND_TOPMOST, anim_start_x_, anim_start_y_, anim_start_w_, anim_start_h_,
+                    resume_if_suspended();
+                    SetWindowPos(h, HWND_TOPMOST, anim_start_x_, anim_start_y_, anim_start_w_, anim_start_h_,
                                  SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     if (controller_) {
                         controller_->put_IsVisible(TRUE);
@@ -201,11 +371,11 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             break;
         case WM_SIZE:
-            if (!animating_.load()) {
+            if (!bloom_sync_ || !bloom_sync_->animating.load()) {
                 sync_bounds();
                 if (!is_popup_) {
                     if (controller_) controller_->NotifyParentWindowPositionChanged();
-                    InvalidateRect(hwnd_, nullptr, FALSE);
+                    InvalidateRect(hwnd, nullptr, FALSE);
                 }
             }
             return 0;
@@ -235,7 +405,14 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 bool WebViewWindow::create_popup(HINSTANCE hInst, const std::wstring& ui_dir,
                                  const std::wstring& user_data_dir, MessageHandler on_msg, bool acrylic) {
+    if (is_created()) return true;
+    alive_ = std::make_shared<std::atomic<bool>>(true);
+    bloom_sync_ = std::make_shared<BloomSync>();
     is_popup_ = true;
+    ready_ = false;
+    suspended_ = false;
+    suspending_ = false;
+    want_resume_ = false;
     on_msg_ = std::move(on_msg);
 
     WNDCLASSEXW wc{};
@@ -246,20 +423,21 @@ bool WebViewWindow::create_popup(HINSTANCE hInst, const std::wstring& ui_dir,
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.hIcon = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
-        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR | LR_SHARED));
     wc.hIconSm = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
-        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR | LR_SHARED));
     wc.lpszClassName = L"WinkUpPopupClass";
     RegisterClassExW(&wc);
 
-    hwnd_ = CreateWindowExW(
+    HWND h = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
         L"WinkUpPopupClass", L"WinkUp",
         WS_POPUP,
         -2000, -2000, 372, 280,
         nullptr, nullptr, hInst, this
     );
-    if (!hwnd_) return false;
+    if (!h) return false;
+    hwnd_.store(h);
 
     apply_backdrop(is_system_dark_mode(), acrylic);
     init_webview(ui_dir, user_data_dir, L"popup.html");
@@ -269,11 +447,17 @@ bool WebViewWindow::create_popup(HINSTANCE hInst, const std::wstring& ui_dir,
 bool WebViewWindow::create_console(HINSTANCE hInst, const std::wstring& ui_dir,
                                    const std::wstring& user_data_dir, MessageHandler on_msg,
                                    CloseHandler on_close, bool acrylic) {
-    if (hwnd_) {
+    if (is_created()) {
         show_and_focus();
         return true;
     }
+    alive_ = std::make_shared<std::atomic<bool>>(true);
+    bloom_sync_ = std::make_shared<BloomSync>();
     is_popup_ = false;
+    ready_ = false;
+    suspended_ = false;
+    suspending_ = false;
+    want_resume_ = false;
     on_msg_ = std::move(on_msg);
     on_close_ = std::move(on_close);
 
@@ -285,9 +469,9 @@ bool WebViewWindow::create_console(HINSTANCE hInst, const std::wstring& ui_dir,
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.hIcon = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
-        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR | LR_SHARED));
     wc.hIconSm = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
-        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR | LR_SHARED));
     wc.lpszClassName = L"WinkUpConsoleClass";
     RegisterClassExW(&wc);
 
@@ -314,35 +498,37 @@ bool WebViewWindow::create_console(HINSTANCE hInst, const std::wstring& ui_dir,
     int x = work.left + (workW - w) / 2;
     int y = work.top + (workH - h) / 2;
 
-    hwnd_ = CreateWindowExW(
+    HWND created = CreateWindowExW(
         0,
         L"WinkUpConsoleClass", L"WinkUp 控制台",
         WS_OVERLAPPEDWINDOW,
         x, y, w, h,
         nullptr, nullptr, hInst, this
     );
-    if (!hwnd_) return false;
+    if (!created) return false;
+    hwnd_.store(created);
 
     apply_backdrop(is_system_dark_mode(), acrylic);
-    ShowWindow(hwnd_, SW_SHOW);
-    UpdateWindow(hwnd_);
+    ShowWindow(created, SW_SHOW);
+    UpdateWindow(created);
     init_webview(ui_dir, user_data_dir, L"console.html");
     return true;
 }
 
 void WebViewWindow::apply_backdrop(bool dark, bool acrylic) {
-    if (!hwnd_) return;
+    HWND h = hwnd_.load();
+    if (!h || !IsWindow(h)) return;
     dark_ = dark;
     acrylic_ = acrylic;
     BOOL use_dark = dark ? TRUE : FALSE;
-    DwmSetWindowAttribute(hwnd_, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &use_dark, sizeof(use_dark));
+    DwmSetWindowAttribute(h, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &use_dark, sizeof(use_dark));
 
     DWORD corner = 2; // DWMWCP_ROUND
-    DwmSetWindowAttribute(hwnd_, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof(corner));
+    DwmSetWindowAttribute(h, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof(corner));
 
     // Extend glass frame into entire client area so per-pixel alpha exposes live Acrylic blur
     MARGINS margins = {-1, -1, -1, -1};
-    DwmExtendFrameIntoClientArea(hwnd_, &margins);
+    DwmExtendFrameIntoClientArea(h, &margins);
 
     if (is_popup_) {
         struct ACCENT_POLICY {
@@ -371,20 +557,32 @@ void WebViewWindow::apply_backdrop(bool dark, bool acrylic) {
                 policy.AccentState = 0;
             }
             WINDOWCOMPOSITIONATTRIBDATA data{19 /* WCA_ACCENT_POLICY */, &policy, sizeof(policy)};
-            fnSetWCA(hwnd_, &data);
+            fnSetWCA(h, &data);
         }
     } else {
         DWORD backdrop = acrylic ? 2 /* DWMSBT_MAINWINDOW (Mica) */ : 1 /* DWMSBT_NONE */;
-        DwmSetWindowAttribute(hwnd_, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop));
+        DwmSetWindowAttribute(h, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop));
     }
-    InvalidateRect(hwnd_, nullptr, FALSE);
+    InvalidateRect(h, nullptr, FALSE);
 }
 
 void WebViewWindow::init_webview(const std::wstring& ui_dir, const std::wstring& user_data_dir, const std::wstring& page) {
-    auto* env_cb = new EnvCompletedHandler([this, ui_dir, page](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
-        if (FAILED(hr) || !env || !hwnd_) return S_OK;
-        auto* ctrl_cb = new ControllerCompletedHandler([this, ui_dir, page](HRESULT hr2, ICoreWebView2Controller* ctrl) -> HRESULT {
-            if (FAILED(hr2) || !ctrl || !hwnd_) return S_OK;
+    auto alive = alive_;
+    request_shared_environment(user_data_dir, [this, alive, ui_dir, page](HRESULT hr, ICoreWebView2Environment* env) {
+        if (!alive->load()) return;
+        HWND h = hwnd_.load();
+        if (FAILED(hr) || !env || !h || !IsWindow(h)) return;
+
+        auto* ctrl_cb = new ControllerCompletedHandler([this, alive, ui_dir, page](HRESULT hr2, ICoreWebView2Controller* ctrl) -> HRESULT {
+            if (!alive->load()) {
+                if (ctrl) ctrl->Close();
+                return S_OK;
+            }
+            HWND cur_h = hwnd_.load();
+            if (FAILED(hr2) || !ctrl || !cur_h || !IsWindow(cur_h)) {
+                if (ctrl) ctrl->Close();
+                return S_OK;
+            }
             controller_ = ctrl;
             controller_->get_CoreWebView2(&webview_);
 
@@ -404,6 +602,12 @@ void WebViewWindow::init_webview(const std::wstring& ui_dir, const std::wstring&
                 settings->put_AreDevToolsEnabled(FALSE);
             }
 
+            // Opt into Chromium low-memory usage target level (WebView2 SDK 1.0.2045+)
+            ComPtr<ICoreWebView2_19> wv19;
+            if (webview_ && SUCCEEDED(webview_.As(&wv19)) && wv19) {
+                wv19->put_MemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+            }
+
             // Map local ui/ folder to https://winkup.local
             ComPtr<ICoreWebView2_3> wv3;
             if (webview_ && SUCCEEDED(webview_.As(&wv3)) && wv3) {
@@ -414,7 +618,8 @@ void WebViewWindow::init_webview(const std::wstring& ui_dir, const std::wstring&
 
             // Listen to JS -> C++ messages
             if (webview_) {
-                auto* msg_cb = new WebMessageHandler([this](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                auto* msg_cb = new WebMessageHandler([this, alive](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                    if (!alive->load()) return S_OK;
                     LPWSTR raw = nullptr;
                     if (SUCCEEDED(args->get_WebMessageAsJson(&raw)) && raw) {
                         std::string s = utf::to_utf8(raw);
@@ -427,41 +632,122 @@ void WebViewWindow::init_webview(const std::wstring& ui_dir, const std::wstring&
                 msg_cb->Release();
 
                 sync_bounds();
-                controller_->put_IsVisible(TRUE);
+                // Console is shown immediately; hidden popup stays invisible until show_popup_near
+                // (we allow popup.html to load once and fire 'ready', then mark_page_ready immediately sets IsVisible=FALSE if still hidden).
+                if (!is_popup_ || is_active()) {
+                    controller_->put_IsVisible(TRUE);
+                }
                 std::wstring url = L"https://winkup.local/" + page;
                 webview_->Navigate(url.c_str());
                 if (!is_popup_) {
                     ready_ = true;
                     if (!pending_msg_.empty()) {
-                        post_json(pending_msg_);
+                        std::string msg_copy = std::move(pending_msg_);
                         pending_msg_.clear();
+                        post_json(msg_copy);
                     }
                 }
             }
             return S_OK;
         });
-        env->CreateCoreWebView2Controller(hwnd_, ctrl_cb);
+        env->CreateCoreWebView2Controller(h, ctrl_cb);
         ctrl_cb->Release();
-        return S_OK;
     });
-
-    CreateCoreWebView2EnvironmentWithOptions(nullptr, user_data_dir.c_str(), nullptr, env_cb);
-    env_cb->Release();
 }
 
 void WebViewWindow::sync_bounds() {
-    if (!controller_ || !hwnd_) return;
+    HWND h = hwnd_.load();
+    if (!controller_ || !h || !IsWindow(h)) return;
     RECT rc{};
-    GetClientRect(hwnd_, &rc);
+    GetClientRect(h, &rc);
     controller_->put_Bounds(rc);
+}
+
+void WebViewWindow::resume_if_suspended() {
+    if (!webview_) return;
+    if (suspending_) {
+        want_resume_ = true;
+        return;
+    }
+    ComPtr<ICoreWebView2_3> wv3;
+    if (SUCCEEDED(webview_.As(&wv3)) && wv3) {
+        BOOL is_susp = FALSE;
+        if (suspended_ || (SUCCEEDED(wv3->get_IsSuspended(&is_susp)) && is_susp)) {
+            wv3->Resume();
+            suspended_ = false;
+        }
+    }
+}
+
+void WebViewWindow::suspend_if_hidden() {
+    if (!is_popup_ || !ready_ || !webview_) return;
+    if (is_active() || (bloom_sync_ && bloom_sync_->animating.load())) return;
+    if (suspended_ || suspending_) return;
+
+    if (controller_) controller_->put_IsVisible(FALSE);
+
+    ComPtr<ICoreWebView2_3> wv3;
+    if (FAILED(webview_.As(&wv3)) || !wv3) return;
+
+    suspending_ = true;
+    want_resume_ = false;
+    auto alive = alive_;
+    auto* cb = new TrySuspendCompletedHandler([this, alive](HRESULT hr, BOOL is_successful) -> HRESULT {
+        if (!alive->load()) return S_OK;
+        suspending_ = false;
+        if (SUCCEEDED(hr) && is_successful) {
+            suspended_ = true;
+        }
+        // If a lookup woke the popup while TrySuspend was in flight, immediately resume and flush
+        if (want_resume_ || is_active()) {
+            want_resume_ = false;
+            resume_if_suspended();
+            if (controller_) controller_->put_IsVisible(TRUE);
+            if (!pending_msg_.empty() && webview_) {
+                std::wstring w = utf::to_wide(pending_msg_);
+                pending_msg_.clear();
+                webview_->PostWebMessageAsJson(w.c_str());
+            }
+            return S_OK;
+        }
+        trim_process_working_sets();
+        return S_OK;
+    });
+
+    HRESULT hr = wv3->TrySuspend(cb);
+    cb->Release();
+    if (FAILED(hr)) {
+        suspending_ = false;
+    }
+}
+
+void WebViewWindow::trim_memory(bool suspend_now) {
+    if (suspend_now && is_popup_ && !is_active()) {
+        suspend_if_hidden();
+    }
+    if (webview_) {
+        UINT32 bpid = 0;
+        if (SUCCEEDED(webview_->get_BrowserProcessId(&bpid)) && bpid > 0) {
+            trim_pid_working_set(static_cast<DWORD>(bpid));
+        }
+    }
+    trim_process_working_sets();
 }
 
 void WebViewWindow::mark_page_ready() {
     ready_ = true;
     if (!pending_msg_.empty() && webview_) {
-        std::wstring w = utf::to_wide(pending_msg_);
-        pending_msg_.clear();
-        webview_->PostWebMessageAsJson(w.c_str());
+        resume_if_suspended();
+        if (!suspending_) {
+            std::wstring w = utf::to_wide(pending_msg_);
+            pending_msg_.clear();
+            webview_->PostWebMessageAsJson(w.c_str());
+        }
+    }
+    // Once hidden popup finishes initial load, immediately mark controller invisible
+    // so GPU compositor resources can be released and TrySuspend can succeed.
+    if (is_popup_ && !is_active() && controller_) {
+        controller_->put_IsVisible(FALSE);
     }
 }
 
@@ -470,26 +756,66 @@ void WebViewWindow::post_json(const std::string& json_str) {
         pending_msg_ = json_str;
         return;
     }
+    if (suspending_) {
+        pending_msg_ = json_str;
+        want_resume_ = true;
+        return;
+    }
+    if (suspended_) {
+        resume_if_suspended();
+    }
+    if (!pending_msg_.empty()) {
+        std::wstring prev = utf::to_wide(pending_msg_);
+        pending_msg_.clear();
+        webview_->PostWebMessageAsJson(prev.c_str());
+    }
     std::wstring w = utf::to_wide(json_str);
     webview_->PostWebMessageAsJson(w.c_str());
 }
 
 double WebViewWindow::dpi_scale() const {
-    if (!hwnd_) return 1.0;
-    UINT dpi = GetDpiForWindow(hwnd_);
+    HWND h = hwnd_.load();
+    if (!h) return 1.0;
+    UINT dpi = GetDpiForWindow(h);
     return dpi > 0 ? (static_cast<double>(dpi) / 96.0) : 1.0;
 }
 
+double WebViewWindow::dpi_scale_for_point(POINT pt) const {
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    if (mon) {
+        using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+        static auto fnGetDpiForMonitor = []() -> GetDpiForMonitorFn {
+            HMODULE mod = LoadLibraryW(L"Shcore.dll");
+            return mod ? reinterpret_cast<GetDpiForMonitorFn>(GetProcAddress(mod, "GetDpiForMonitor")) : nullptr;
+        }();
+        if (fnGetDpiForMonitor) {
+            UINT dx = 96, dy = 96;
+            if (SUCCEEDED(fnGetDpiForMonitor(mon, 0 /* MDT_EFFECTIVE_DPI */, &dx, &dy)) && dx > 0) {
+                return static_cast<double>(dx) / 96.0;
+            }
+        }
+    }
+    HWND h = hwnd_.load();
+    if (h && IsWindow(h)) {
+        UINT dpi = GetDpiForWindow(h);
+        if (dpi > 0) return static_cast<double>(dpi) / 96.0;
+    }
+    UINT sys_dpi = GetDpiForSystem();
+    return sys_dpi > 0 ? (static_cast<double>(sys_dpi) / 96.0) : 1.0;
+}
+
 void WebViewWindow::start_vsync_bloom() {
+    HWND h = hwnd_.load();
+    if (!h || !bloom_sync_) return;
+
     LARGE_INTEGER freq{}, now{};
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&now);
     qpc_freq_ = freq.QuadPart > 0 ? freq.QuadPart : 1;
     anim_start_qpc_ = now.QuadPart;
 
-    uint32_t gen = ++anim_gen_;
-    animating_.store(true);
-    HWND h = hwnd_;
+    uint32_t gen = ++bloom_sync_->gen;
+    bloom_sync_->animating.store(true);
 
     // Pre-size WebView2 bounds once to the final target size to avoid mid-animation swapchain reallocation
     if (controller_) {
@@ -497,36 +823,40 @@ void WebViewWindow::start_vsync_bloom() {
         controller_->put_Bounds(final_rc);
     }
 
-    std::thread([this, h, gen]() {
-        while (animating_.load() && anim_gen_.load() == gen && IsWindow(h)) {
+    auto sync = bloom_sync_;
+    std::thread([sync, h, gen]() {
+        while (sync->alive.load() && sync->animating.load() && sync->gen.load() == gen && IsWindow(h)) {
             DwmFlush(); // Lock 1:1 to monitor native VSync (60/120/144/240Hz)
-            if (!animating_.load() || anim_gen_.load() != gen) break;
+            if (!sync->alive.load() || !sync->animating.load() || sync->gen.load() != gen) break;
             PostMessageW(h, WM_APP_VSYNC_TICK, 0, 0);
         }
     }).detach();
 }
 
 void WebViewWindow::stop_vsync_bloom() {
-    animating_.store(false);
-    ++anim_gen_;
+    if (bloom_sync_) {
+        bloom_sync_->animating.store(false);
+        ++bloom_sync_->gen;
+    }
 }
 
 void WebViewWindow::show_popup_near(POINT pt, int logical_w, int logical_h, bool animate) {
-    if (!hwnd_ || !IsWindow(hwnd_)) return;
+    HWND h = hwnd_.load();
+    if (!h || !IsWindow(h)) return;
     stop_vsync_bloom();
     last_anchor_ = pt;
     awaiting_bloom_.store(false);
     pending_noanim_show_.store(false);
     reveal_sent_ = false;
-    KillTimer(hwnd_, 98);
+    KillTimer(h, 98);
 
-    // Wake WebView2 renderer immediately (critical when Console is closed and popup is the
-    // sole WebView2 controller in the process, preventing Chromium occluded-tab throttling).
+    // Resume suspended renderer and wake WebView2 immediately before layout/render
+    resume_if_suspended();
     if (controller_) controller_->put_IsVisible(TRUE);
 
-    double s = dpi_scale();
+    double s = dpi_scale_for_point(pt);
     int w = static_cast<int>(logical_w * s);
-    int h = static_cast<int>(logical_h * s);
+    int hh = static_cast<int>(logical_h * s);
 
     HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{};
@@ -548,22 +878,22 @@ void WebViewWindow::show_popup_near(POINT pt, int logical_w, int logical_h, bool
     if (x < wa.left + pad) x = wa.left + pad;
     if (x + w > wa.right - pad) x = wa.right - w - pad;
 
-    int y = open_above_ ? (pt.y - h - gap) : (pt.y + gap + static_cast<int>(6 * s));
+    int y = open_above_ ? (pt.y - hh - gap) : (pt.y + gap + static_cast<int>(6 * s));
     if (y < wa.top + pad) y = wa.top + pad;
-    if (y + h > wa.bottom - pad) y = wa.bottom - h - pad;
+    if (y + hh > wa.bottom - pad) y = wa.bottom - hh - pad;
 
     if (!animate) {
         // Instant show (Geek Mode / animations disabled): show immediately without hiding
         // WebView2 so layout & resize measurements complete immediately even when Console is closed.
         pending_noanim_show_.store(true);
-        pending_x_ = x; pending_y_ = y; pending_w_ = w; pending_h_ = h;
-        anim_target_x_ = x; anim_target_y_ = y; anim_target_w_ = w; anim_target_h_ = h;
-        SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        pending_x_ = x; pending_y_ = y; pending_w_ = w; pending_h_ = hh;
+        anim_target_x_ = x; anim_target_y_ = y; anim_target_w_ = w; anim_target_h_ = hh;
+        SetWindowPos(h, HWND_TOPMOST, x, y, w, hh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         sync_bounds();
         if (controller_) controller_->NotifyParentWindowPositionChanged();
         reveal_sent_ = true;
         post_json("{\"type\":\"reveal\"}");
-        SetTimer(hwnd_, 98, 120, nullptr);
+        SetTimer(h, 98, 120, nullptr);
         return;
     }
 
@@ -576,17 +906,18 @@ void WebViewWindow::show_popup_near(POINT pt, int logical_w, int logical_h, bool
 
     awaiting_bloom_.store(true);
     anim_start_x_ = seed_x; anim_start_y_ = seed_y; anim_start_w_ = seed_w; anim_start_h_ = seed_h;
-    anim_target_x_ = x;     anim_target_y_ = y;     anim_target_w_ = w;     anim_target_h_ = h;
-    SetTimer(hwnd_, 98, 120, nullptr);
+    anim_target_x_ = x;     anim_target_y_ = y;     anim_target_w_ = w;     anim_target_h_ = hh;
+    SetTimer(h, 98, 120, nullptr);
 }
 
 void WebViewWindow::resize_popup(int logical_w, int logical_h) {
-    if (!hwnd_ || !IsWindow(hwnd_)) return;
-    if (!IsWindowVisible(hwnd_) && !pending_noanim_show_.load() && !awaiting_bloom_.load()) return;
+    HWND h = hwnd_.load();
+    if (!h || !IsWindow(h)) return;
+    if (!IsWindowVisible(h) && !pending_noanim_show_.load() && !awaiting_bloom_.load()) return;
 
-    double s = dpi_scale();
+    double s = dpi_scale_for_point(last_anchor_);
     int w = static_cast<int>(logical_w * s);
-    int h = static_cast<int>(logical_h * s);
+    int hh = static_cast<int>(logical_h * s);
 
     HMONITOR mon = MonitorFromPoint(last_anchor_, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{};
@@ -599,22 +930,22 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
 
     // Stay on the pre-locked side (open_above_) so the popup does not flip across the cursor
     int max_total_h = (wa.bottom - wa.top) - pad * 2;
-    if (h > max_total_h) h = max_total_h;
+    if (hh > max_total_h) hh = max_total_h;
 
     int x = last_anchor_.x - w / 2;
     if (x < wa.left + pad) x = wa.left + pad;
     if (x + w > wa.right - pad) x = wa.right - w - pad;
 
-    int y = open_above_ ? (last_anchor_.y - h - gap) : (last_anchor_.y + gap + static_cast<int>(6 * s));
+    int y = open_above_ ? (last_anchor_.y - hh - gap) : (last_anchor_.y + gap + static_cast<int>(6 * s));
     if (y < wa.top + pad) y = wa.top + pad;
-    if (y + h > wa.bottom - pad) y = wa.bottom - h - pad;
+    if (y + hh > wa.bottom - pad) y = wa.bottom - hh - pad;
 
     if (pending_noanim_show_.load()) {
         pending_noanim_show_.store(false);
-        KillTimer(hwnd_, 98);
+        KillTimer(h, 98);
         awaiting_bloom_.store(false);
-        anim_target_x_ = x; anim_target_y_ = y; anim_target_w_ = w; anim_target_h_ = h;
-        SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        anim_target_x_ = x; anim_target_y_ = y; anim_target_w_ = w; anim_target_h_ = hh;
+        SetWindowPos(h, HWND_TOPMOST, x, y, w, hh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         sync_bounds();
         if (controller_) {
             controller_->put_IsVisible(TRUE);
@@ -627,7 +958,7 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
 
     if (awaiting_bloom_.load()) {
         awaiting_bloom_.store(false);
-        KillTimer(hwnd_, 98);
+        KillTimer(h, 98);
         stop_vsync_bloom();
         // Expand from the cursor point to the pre-locked side and final size
         int seed_w = static_cast<int>(28 * s);
@@ -639,9 +970,9 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
         anim_target_x_ = x;
         anim_target_y_ = y;
         anim_target_w_ = w;
-        anim_target_h_ = h;
+        anim_target_h_ = hh;
         anim_dur_ms_ = 620.0;
-        SetWindowPos(hwnd_, HWND_TOPMOST, anim_start_x_, anim_start_y_, anim_start_w_, anim_start_h_,
+        SetWindowPos(h, HWND_TOPMOST, anim_start_x_, anim_start_y_, anim_start_w_, anim_start_h_,
                      SWP_NOACTIVATE | SWP_SHOWWINDOW);
         if (controller_) {
             controller_->put_IsVisible(TRUE);
@@ -650,14 +981,14 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
         start_vsync_bloom();
         reveal_sent_ = true;
         post_json("{\"type\":\"reveal\"}");
-    } else if (animating_.load()) {
+    } else if (bloom_sync_ && bloom_sync_->animating.load()) {
         // Phase 2 update arrived mid-bloom: retarget smoothly while keeping the animation running
         anim_target_x_ = x;
         anim_target_y_ = y;
         anim_target_w_ = w;
-        anim_target_h_ = h;
+        anim_target_h_ = hh;
         if (controller_) {
-            RECT final_rc{0, 0, w, h};
+            RECT final_rc{0, 0, w, hh};
             controller_->put_Bounds(final_rc);
         }
         reveal_sent_ = true;
@@ -665,19 +996,19 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
     } else {
         // Post-bloom height update (e.g. examples arrived): smoothly glide to new size via VSync
         RECT cur_rc{};
-        GetWindowRect(hwnd_, &cur_rc);
+        GetWindowRect(h, &cur_rc);
         int cw = cur_rc.right - cur_rc.left;
         int ch = cur_rc.bottom - cur_rc.top;
-        if (std::abs(cw - w) > 2 || std::abs(ch - h) > 2 || std::abs(cur_rc.top - y) > 2) {
+        if (std::abs(cw - w) > 2 || std::abs(ch - hh) > 2 || std::abs(cur_rc.top - y) > 2) {
             anim_start_x_ = cur_rc.left; anim_start_y_ = cur_rc.top;
             anim_start_w_ = cw;          anim_start_h_ = ch;
             anim_target_x_ = x;          anim_target_y_ = y;
-            anim_target_w_ = w;          anim_target_h_ = h;
+            anim_target_w_ = w;          anim_target_h_ = hh;
             anim_dur_ms_ = 220.0;
             start_vsync_bloom();
         } else {
-            anim_target_x_ = x; anim_target_y_ = y; anim_target_w_ = w; anim_target_h_ = h;
-            SetWindowPos(hwnd_, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+            anim_target_x_ = x; anim_target_y_ = y; anim_target_w_ = w; anim_target_h_ = hh;
+            SetWindowPos(h, HWND_TOPMOST, x, y, w, hh, SWP_NOACTIVATE);
             sync_bounds();
             if (controller_) controller_->NotifyParentWindowPositionChanged();
         }
@@ -690,27 +1021,42 @@ void WebViewWindow::hide() {
     awaiting_bloom_.store(false);
     pending_noanim_show_.store(false);
     reveal_sent_ = false;
+    want_resume_ = false;
     stop_vsync_bloom();
-    if (hwnd_) KillTimer(hwnd_, 98);
-    if (is_popup_ && ready_) post_json("{\"type\":\"reset_anim\"}");
+    HWND h = hwnd_.load();
+    if (h) KillTimer(h, 98);
+    if (is_popup_ && ready_ && !suspended_ && !suspending_) {
+        post_json("{\"type\":\"reset_anim\"}");
+    }
     if (controller_) controller_->put_IsVisible(FALSE);
-    if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+    if (h) ShowWindow(h, SW_HIDE);
 }
 
 void WebViewWindow::show_and_focus() {
-    if (!hwnd_) return;
-    ShowWindow(hwnd_, SW_RESTORE);
-    SetForegroundWindow(hwnd_);
+    HWND h = hwnd_.load();
+    if (!h || !IsWindow(h)) return;
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    else ShowWindow(h, SW_SHOW);
+    SetForegroundWindow(h);
 }
 
 void WebViewWindow::focus_for_input() {
-    if (!hwnd_) return;
-    SetForegroundWindow(hwnd_);
+    HWND h = hwnd_.load();
+    if (!h || !IsWindow(h)) return;
+    HWND fg = GetForegroundWindow();
+    DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    DWORD cur_tid = GetCurrentThreadId();
+    bool attached = (fg_tid != 0 && fg_tid != cur_tid) && (AttachThreadInput(fg_tid, cur_tid, TRUE) != FALSE);
+    BringWindowToTop(h);
+    SetForegroundWindow(h);
+    SetFocus(h);
     if (controller_) controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    if (attached) AttachThreadInput(fg_tid, cur_tid, FALSE);
 }
 
 void WebViewWindow::begin_drag() {
-    if (!hwnd_) return;
+    HWND h = hwnd_.load();
+    if (!h || !IsWindow(h)) return;
     ReleaseCapture();
-    SendMessageW(hwnd_, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+    SendMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION, 0);
 }

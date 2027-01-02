@@ -35,7 +35,7 @@ struct AppConfig {
     bool ocr_hotkey_enabled = true;
     std::string ocr_hotkey = "alt_s"; // "alt_s", "ctrl_shift_s", "f2"
     bool ocr_chord_enabled = true;    // Left + Right mouse button simultaneously
-    std::string ocr_provider = "winrt"; // "winrt", "ocrspace", "vision_ai"
+    std::string ocr_provider = "winrt"; // "winrt", "rapidocr", "ocrspace", "vision_ai"
     std::string ocr_api_key;            // Optional custom OCR key (fallback to free/AI key)
 
     // Personalization JSON (colors, fonts, layout, size, opacity, visible sections)
@@ -43,7 +43,7 @@ struct AppConfig {
 
     // Online translation fallback & custom API
     bool online_fallback = true;
-    std::string online_engine = "google"; // "google", "openai", "deepl"
+    std::string online_engine = "google"; // "google", "youdao_free", "mymemory", "openai", "deepseek", "qwen", "zhipu", "siliconflow", "deepl"
     std::string target_lang = "zh-CN";
     std::string api_endpoint = "https://api.openai.com/v1/chat/completions";
     std::string api_key;

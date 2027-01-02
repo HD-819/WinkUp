@@ -17,6 +17,7 @@ public:
 
     bool init(const std::string& db_path);
     void close();
+    void trim_memory();
 
     // Config
     AppConfig load_config();

@@ -8,7 +8,12 @@
   Content-Disposition: attachment; filename="WinkUp_Setup.exe"
   Cache-Control: public, max-age=300
 
-/WinkUp_macOS.dmg
-  Content-Type: application/octet-stream
-  Content-Disposition: attachment; filename="WinkUp_macOS.dmg"
+/WinkUp_Linux_x86_64.deb
+  Content-Type: application/vnd.debian.binary-package
+  Content-Disposition: attachment; filename="WinkUp_Linux_x86_64.deb"
+  Cache-Control: public, max-age=300
+
+/WinkUp_Linux_x86_64.tar.gz
+  Content-Type: application/gzip
+  Content-Disposition: attachment; filename="WinkUp_Linux_x86_64.tar.gz"
   Cache-Control: public, max-age=300

@@ -9,7 +9,7 @@
   :root {
     --fs: 1;
     --fs-ui: 1;
-    /* Maximum sheer frosted glass over native Win11 Acrylic */
+    /* Sheer frosted glass over native compositor / Win11 Acrylic */
     --bg: rgba(255, 255, 255, 0.04);
     --bg-sheen: linear-gradient(140deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.0) 50%, rgba(255, 255, 255, 0.03) 100%);
     --border: rgba(255, 255, 255, 0.42);
@@ -155,7 +155,7 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     background: transparent;
-    font-family: "Times New Roman", Times, "PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI", serif;
+    font-family: "Times New Roman", Times, "Segoe UI Variable Text", "Microsoft YaHei UI", "Noto Sans CJK SC", "WenQuanYi Micro Hei", serif;
     font-feature-settings: "kern" 1, "liga" 1;
     color: var(--text);
     overflow: hidden;
@@ -181,6 +181,8 @@
     transform-origin: center center;
     transition: opacity 0.55s cubic-bezier(0.16, 1, 0.3, 1),
                 transform 0.62s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .card.animating {
     will-change: opacity, transform;
   }
   .card.visible {
@@ -190,13 +192,14 @@
   html.no-anim .card {
     transition: none !important;
     transform: none !important;
+    will-change: auto;
   }
   html.no-anim *, html.no-anim *::before, html.no-anim *::after {
     transition: none !important;
     animation: none !important;
   }
 
-  /* ===== Top Apple Look Up Summary Area ===== */
+  /* ===== Top Quick Lookup Summary Area ===== */
   .top-section {
     padding: 9px 12px 7px;
   }
@@ -230,7 +233,7 @@
     word-break: break-word;
   }
   .word.sentence {
-    font-family: "Times New Roman", Times, "PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif;
+    font-family: "Times New Roman", Times, "Segoe UI Variable Text", "Microsoft YaHei UI", "Noto Sans CJK SC", "WenQuanYi Micro Hei", sans-serif;
     font-size: calc(11px * var(--fs));
     font-weight: 500;
     color: var(--text-sec);
@@ -300,12 +303,12 @@
     line-height: 1.45;
   }
   .summary-text {
-    font-family: "Times New Roman", Times, "PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif;
+    font-family: "Times New Roman", Times, "Segoe UI Variable Text", "Microsoft YaHei UI", "Noto Sans CJK SC", "WenQuanYi Micro Hei", sans-serif;
     font-weight: 450;
     word-break: break-word;
   }
 
-  /* ===== Apple Hairline Divider ===== */
+  /* ===== Hairline Divider ===== */
   .hairline {
     height: 1px;
     background: var(--divider);
@@ -353,7 +356,7 @@
   .tab.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
   .detail-group {
-    font-family: "Times New Roman", Times, "PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif;
+    font-family: "Times New Roman", Times, "Segoe UI Variable Text", "Microsoft YaHei UI", "Noto Sans CJK SC", "WenQuanYi Micro Hei", sans-serif;
     font-size: calc(10.8px * var(--fs));
     line-height: 1.5;
     color: var(--text-detail);
@@ -363,7 +366,7 @@
     word-break: break-word;
   }
   .sentence-trans {
-    font-family: "Times New Roman", Times, "PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif;
+    font-family: "Times New Roman", Times, "Segoe UI Variable Text", "Microsoft YaHei UI", "Noto Sans CJK SC", "WenQuanYi Micro Hei", sans-serif;
     font-size: calc(12.2px * var(--fs));
     line-height: 1.62;
     color: var(--text);
@@ -478,22 +481,23 @@
     background: var(--solid-bg);
     transition: none !important;
     transform: none !important;
+    will-change: auto;
   }
   html.geek-mode .top-section { padding: 7px 11px 6px; }
   html.geek-mode .detail-section { padding: 6px 11px 8px; }
   html.geek-mode .hairline { margin: 0 11px; }
   html.geek-mode .word {
-    font-family: "Cascadia Mono", "Consolas", "SF Mono", "Segoe UI Variable Text", monospace;
+    font-family: "Cascadia Mono", "Consolas", "Noto Sans Mono", "DejaVu Sans Mono", monospace;
     font-size: calc(13px * var(--fs));
     letter-spacing: -0.01em;
   }
   html.geek-mode .word.sentence {
-    font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", sans-serif;
+    font-family: "Segoe UI Variable Text", "Microsoft YaHei UI", "Noto Sans CJK SC", "WenQuanYi Micro Hei", sans-serif;
     font-size: calc(10.5px * var(--fs));
     -webkit-line-clamp: 1;
   }
   html.geek-mode .phonetic {
-    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-family: "Cascadia Mono", "Consolas", "Noto Sans Mono", monospace;
     font-size: calc(10px * var(--fs));
   }
   html.geek-mode .summary-list { margin-top: 4px; gap: 2px; }
@@ -735,7 +739,7 @@
     <div class="summary-list" id="summaryList"></div>
   </div>
 
-  <!-- Apple Hairline Divider -->
+  <!-- Hairline Divider -->
   <div class="hairline" id="hairline"></div>
 
   <!-- Bottom: Detailed Dictionary Explanation -->
@@ -787,7 +791,13 @@
 </div>
 
 <script>
-const post = (obj) => window.chrome && window.chrome.webview && window.chrome.webview.postMessage(obj);
+const post = (obj) => {
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.postMessage(obj);
+  } else if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.winkup) {
+    window.webkit.messageHandlers.winkup.postMessage(JSON.stringify(obj));
+  }
+};
 
 let currentData = null;
 let activeTabIdx = 0;
@@ -888,20 +898,28 @@ function escapeHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+let cachedHlQuery = '';
+let cachedHlRegex = null;
+
 function highlightWordInSentence(sentence, query) {
   const safe = escapeHtml(sentence || '');
   const q = (query || '').trim();
   if (!q || q.length < 2) return safe;
-  const escapedQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // Match the word and common inflections (e.g. update -> updates, updated, updating)
-  const stem = q.length >= 4 ? escapedQ.replace(/(e|s|ed|ing)$/i, '') : escapedQ;
-  const pattern = stem.length >= 3
-    ? new RegExp(`\\b(${escapedQ}|${stem}[a-z]{0,4})\\b`, 'gi')
-    : new RegExp(`\\b(${escapedQ})\\b`, 'gi');
-  return safe.replace(pattern, '<strong class="hl">$1</strong>');
+  if (q !== cachedHlQuery || !cachedHlRegex) {
+    const escapedQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Match the word and common inflections (e.g. update -> updates, updated, updating)
+    const stem = q.length >= 4 ? escapedQ.replace(/(e|s|ed|ing)$/i, '') : escapedQ;
+    cachedHlRegex = stem.length >= 3
+      ? new RegExp(`\\b(${escapedQ}|${stem}[a-z]{0,4})\\b`, 'gi')
+      : new RegExp(`\\b(${escapedQ})\\b`, 'gi');
+    cachedHlQuery = q;
+  }
+  cachedHlRegex.lastIndex = 0;
+  return safe.replace(cachedHlRegex, '<strong class="hl">$1</strong>');
 }
 
 let customStyle = {};
+let lastPopupStyleJson = null;
 
 function hexToRgba(hex, alpha) {
   if (!hex || hex[0] !== '#' || (hex.length !== 7 && hex.length !== 4)) return '';
@@ -920,6 +938,10 @@ function hexToRgba(hex, alpha) {
 
 function applyPersonalization(rawJson) {
   const html = document.documentElement;
+  const cacheKey = (rawJson || '') + '|' + (html.getAttribute('data-theme') || '');
+  if (lastPopupStyleJson === cacheKey) return;
+  lastPopupStyleJson = cacheKey;
+
   let s = {};
   try { if (rawJson) s = JSON.parse(rawJson); } catch (_) { s = {}; }
   customStyle = s || {};
@@ -946,7 +968,7 @@ function applyPersonalization(rawJson) {
   }
 
   const enFont = s.en_font || '"Times New Roman", Times';
-  const zhFont = s.zh_font || '"PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI"';
+  const zhFont = s.zh_font || '"Segoe UI Variable Text", "Microsoft YaHei UI", "Noto Sans CJK SC", "WenQuanYi Micro Hei"';
   document.body.style.fontFamily = `${enFont}, ${zhFont}, serif`;
   document.getElementById('wordTitle').style.fontFamily = `${enFont}, ${zhFont}, serif`;
 
@@ -969,34 +991,50 @@ function desiredWidth() {
 }
 
 function resizeToFit() {
-  // Measure synchronously: requestAnimationFrame can be throttled while the popup is occluded
-  // or hidden (animations disabled), which would leave the window without its final geometry.
-  const topH = document.querySelector('.top-section').offsetHeight;
-  const lineH = document.getElementById('hairline').style.display === 'none' ? 0 : 1;
+  // Batch ALL DOM reads first before any style writes to keep layout to a single synchronous pass.
+  const topEl = document.querySelector('.top-section');
+  const footEl = document.querySelector('.footer');
+  const hairlineEl = document.getElementById('hairline');
   const detEl = document.getElementById('detailSection');
-  let detH = 0;
-  const maxCardH = (customStyle && customStyle.max_height) ? Math.min(680, Math.max(260, Number(customStyle.max_height))) : 548;
-  if (detEl.style.display !== 'none') {
+  const dictBar = document.getElementById('dictBar');
+  const detailBody = document.getElementById('detailBody');
+  const noteBarEl = document.getElementById('noteBar');
+  const ttsOpen = document.getElementById('ttsMenu').classList.contains('open');
+
+  const topH = topEl.offsetHeight;
+  const footH = footEl.offsetHeight;
+  const lineH = hairlineEl.style.display === 'none' ? 0 : 1;
+  const noteOpen = !!(noteBarEl && noteBarEl.classList.contains('open'));
+  const noteH = noteOpen ? Math.max(noteBarEl.scrollHeight, 124) : 0;
+
+  const detVisible = detEl.style.display !== 'none';
+  let padV = 0;
+  let barH = 0;
+  let bodyH = 0;
+  if (detVisible) {
     // Measure intrinsic content only: the live window's height (and flex:1 / min-height:100vh)
     // must not inflate the detail area, otherwise short results leave a large empty gap.
     const detCs = getComputedStyle(detEl);
-    const padV = (parseFloat(detCs.paddingTop) || 0) + (parseFloat(detCs.paddingBottom) || 0);
-    const dictBar = document.getElementById('dictBar');
-    const barCs = getComputedStyle(dictBar);
-    const barH = dictBar.style.display === 'none'
-      ? 0
-      : dictBar.offsetHeight + (parseFloat(barCs.marginBottom) || 0);
-    const bodyH = document.getElementById('detailBody').scrollHeight;
-    const maxDetH = Math.max(80, maxCardH - topH - lineH - document.querySelector('.footer').offsetHeight - 8);
-    detEl.style.maxHeight = maxDetH + 'px';
-    detH = Math.min(maxDetH, Math.ceil(barH + bodyH + padV));
+    padV = (parseFloat(detCs.paddingTop) || 0) + (parseFloat(detCs.paddingBottom) || 0);
+    if (dictBar.style.display !== 'none') {
+      const barCs = getComputedStyle(dictBar);
+      barH = dictBar.offsetHeight + (parseFloat(barCs.marginBottom) || 0);
+    }
+    bodyH = detailBody.scrollHeight;
   }
-  const noteBarEl = document.getElementById('noteBar');
-  const noteOpen = noteBarEl && noteBarEl.classList.contains('open');
-  const noteH = noteOpen ? Math.max(noteBarEl.scrollHeight, 124) : 0;
-  const footH = document.querySelector('.footer').offsetHeight;
+
+  const maxCardH = (customStyle && customStyle.max_height) ? Math.min(680, Math.max(260, Number(customStyle.max_height))) : 548;
+  let detH = 0;
+  if (detVisible) {
+    const maxDetH = Math.max(80, maxCardH - topH - lineH - footH - 8);
+    detH = Math.min(maxDetH, Math.ceil(barH + bodyH + padV));
+    const maxDetPx = maxDetH + 'px';
+    if (detEl.style.maxHeight !== maxDetPx) {
+      detEl.style.maxHeight = maxDetPx;
+    }
+  }
+
   const total = topH + lineH + detH + noteH + footH + 6;
-  const ttsOpen = document.getElementById('ttsMenu').classList.contains('open');
   const minH = ttsOpen ? 208 : 96;
   const h = Math.min(maxCardH, Math.max(minH, Math.ceil(total)));
   post({ action: 'resize', width: desiredWidth(), height: h });
@@ -1270,6 +1308,7 @@ function renderResult(data) {
   const newKey = (data.query || '') + '|' + (data.is_word ? '1' : '0');
   // Treat follow-up messages for the same query as in-place updates so .card stays visible.
   const isUpdate = (prevKey !== '' && prevKey === newKey);
+  clearPopupTimers();
   if (!isUpdate) stopPronunciation();
 
   currentData = data;
@@ -1286,11 +1325,13 @@ function renderResult(data) {
   applyDisplaySettings(data);
   applyPersonalization(data.popup_style_json);
 
-  clearTimeout(renderResult._revealGuard);
   if (!isUpdate) {
-    card.classList.remove('visible');
+    card.classList.remove('visible', 'animating');
     // Safety net: guarantee card becomes visible even if a reveal message raced ahead
-    renderResult._revealGuard = setTimeout(() => card.classList.add('visible'), 110);
+    revealGuardTimer = setTimeout(() => {
+      revealGuardTimer = null;
+      revealCard();
+    }, 110);
   } else {
     card.classList.add('visible');
   }
@@ -1408,32 +1449,41 @@ const TTS_CYCLE = [
 ];
 function ttsLabel(item) { return uiLang === 'en' ? item.en : item.chip; }
 let currentTtsSource = 'auto';
+let ttsMenuBuiltSource = null;
+let ttsMenuBuiltLang = null;
 let activeAudio = null;
 let activeTtsTimer = null;
 let ttsPlaySeq = 0;
 
-function stopPronunciation() {
+function releaseAudio(audio) {
+  if (!audio) return;
+  try {
+    audio.onplaying = null;
+    audio.onended = null;
+    audio.onerror = null;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.src = '';
+  } catch (_) {}
+  if (activeAudio === audio) activeAudio = null;
+}
+
+function stopTts() {
   ttsPlaySeq++;
   if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; }
-  if (activeAudio) {
-    try {
-      activeAudio.onplaying = activeAudio.onended = activeAudio.onerror = null;
-      activeAudio.pause();
-      activeAudio.src = '';
-    } catch (_) {}
-    activeAudio = null;
-  }
+  if (activeAudio) releaseAudio(activeAudio);
   if ('speechSynthesis' in window) {
     try { window.speechSynthesis.cancel(); } catch (_) {}
   }
   const btn = document.getElementById('speakBtn');
   if (btn) btn.classList.remove('active');
 }
+const stopPronunciation = stopTts;
 
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) stopPronunciation();
+  if (document.hidden) stopTts();
 });
-window.addEventListener('pagehide', stopPronunciation);
+window.addEventListener('pagehide', stopTts);
 
 function updateTtsChip() {
   const src = (currentData && currentData.tts_source) ? currentData.tts_source : currentTtsSource;
@@ -1441,13 +1491,18 @@ function updateTtsChip() {
   const item = TTS_CYCLE.find(x => x.id === src) || TTS_CYCLE[0];
   const el = document.getElementById('ttsSwitchBtn');
   if (el) el.textContent = ttsLabel(item) + ' ▾';
-  renderTtsMenu();
 }
 
 function renderTtsMenu() {
   const menu = document.getElementById('ttsMenu');
   if (!menu) return;
-  menu.innerHTML = '';
+  if (ttsMenuBuiltSource === currentTtsSource && ttsMenuBuiltLang === uiLang && menu.childElementCount > 0) {
+    return;
+  }
+  ttsMenuBuiltSource = currentTtsSource;
+  ttsMenuBuiltLang = uiLang;
+  menu.textContent = '';
+  const frag = document.createDocumentFragment();
   TTS_CYCLE.forEach(item => {
     const opt = document.createElement('button');
     opt.className = 'tts-opt' + (item.id === currentTtsSource ? ' active' : '');
@@ -1456,14 +1511,16 @@ function renderTtsMenu() {
       ev.stopPropagation();
       currentTtsSource = item.id;
       if (currentData) currentData.tts_source = item.id;
+      ttsMenuBuiltSource = null;
       menu.classList.remove('open');
       updateTtsChip();
       resizeToFit();
       post({ action: 'set_tts_source', source: item.id });
       if (currentData && currentData.query) playPronunciation(currentData.query);
     };
-    menu.appendChild(opt);
+    frag.appendChild(opt);
   });
+  menu.appendChild(frag);
 }
 
 function detectTtsLang(text) {
@@ -1570,12 +1627,32 @@ function playPronunciation(text) {
     activeAudio = audio;
     let settled = false;
     activeTtsTimer = setTimeout(() => {
-      if (!settled && seq === ttsPlaySeq) { settled = true; try { audio.pause(); audio.src = ''; } catch (_) {} tryNext(); }
+      if (!settled && seq === ttsPlaySeq) {
+        settled = true;
+        activeTtsTimer = null;
+        releaseAudio(audio);
+        tryNext();
+      }
     }, 2800);
-    audio.onplaying = () => { if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; } };
-    audio.onended = () => { if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; } settled = true; finish(); };
-    audio.onerror = () => { if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; } if (!settled && seq === ttsPlaySeq) { settled = true; tryNext(); } };
-    audio.play().catch(() => { if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; } if (!settled && seq === ttsPlaySeq) { settled = true; tryNext(); } });
+    audio.onplaying = () => {
+      if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; }
+    };
+    audio.onended = () => {
+      if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; }
+      settled = true;
+      releaseAudio(audio);
+      finish();
+    };
+    audio.onerror = () => {
+      if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; }
+      releaseAudio(audio);
+      if (!settled && seq === ttsPlaySeq) { settled = true; tryNext(); }
+    };
+    audio.play().catch(() => {
+      if (activeTtsTimer) { clearTimeout(activeTtsTimer); activeTtsTimer = null; }
+      releaseAudio(audio);
+      if (!settled && seq === ttsPlaySeq) { settled = true; tryNext(); }
+    });
   };
   tryNext();
 }
@@ -1614,15 +1691,60 @@ let vocabConfirmArmed = false;
 let vocabConfirmTimer = null;
 let noteDelConfirmArmed = false;
 let noteDelConfirmTimer = null;
+let noteFocusTimer = null;
+let noteResizeTimer = null;
+let copyFeedbackTimer = null;
+let revealGuardTimer = null;
+let animCleanTimer = null;
+
+const COPY_ICON_DEFAULT = '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>';
 
 function disarmInlineConfirms() {
   vocabConfirmArmed = false;
-  clearTimeout(vocabConfirmTimer);
+  if (vocabConfirmTimer) { clearTimeout(vocabConfirmTimer); vocabConfirmTimer = null; }
   noteDelConfirmArmed = false;
-  clearTimeout(noteDelConfirmTimer);
+  if (noteDelConfirmTimer) { clearTimeout(noteDelConfirmTimer); noteDelConfirmTimer = null; }
+  const vb = document.getElementById('vocabBtn');
+  if (vb) vb.classList.remove('ignored');
   const sb = document.getElementById('noteSaveBtn');
   if (sb) { sb.textContent = pt('save'); sb.style.background = ''; }
 }
+
+function clearPopupTimers() {
+  disarmInlineConfirms();
+  if (noteFocusTimer) { clearTimeout(noteFocusTimer); noteFocusTimer = null; }
+  if (noteResizeTimer) { clearTimeout(noteResizeTimer); noteResizeTimer = null; }
+  if (copyFeedbackTimer) {
+    clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = null;
+    const svg = document.getElementById('copySvg');
+    if (svg) svg.innerHTML = COPY_ICON_DEFAULT;
+  }
+  if (revealGuardTimer) { clearTimeout(revealGuardTimer); revealGuardTimer = null; }
+  if (animCleanTimer) { clearTimeout(animCleanTimer); animCleanTimer = null; }
+}
+
+function revealCard() {
+  const card = document.getElementById('card');
+  const noAnim = document.documentElement.classList.contains('no-anim')
+    || document.documentElement.classList.contains('geek-mode');
+  if (!noAnim) {
+    card.classList.add('animating');
+    if (animCleanTimer) clearTimeout(animCleanTimer);
+    animCleanTimer = setTimeout(() => {
+      card.classList.remove('animating');
+      animCleanTimer = null;
+    }, 700);
+  }
+  card.classList.add('visible');
+}
+
+document.getElementById('card').addEventListener('transitionend', (ev) => {
+  if (ev.target === ev.currentTarget) {
+    ev.currentTarget.classList.remove('animating');
+    if (animCleanTimer) { clearTimeout(animCleanTimer); animCleanTimer = null; }
+  }
+});
 
 document.getElementById('vocabBtn').onclick = () => {
   if (!currentData || !currentData.query) return;
@@ -1715,14 +1837,23 @@ document.getElementById('noteBtn').onclick = () => {
   const bar = document.getElementById('noteBar');
   const opening = !bar.classList.contains('open');
   bar.classList.toggle('open', opening);
+  if (noteFocusTimer) { clearTimeout(noteFocusTimer); noteFocusTimer = null; }
+  if (noteResizeTimer) { clearTimeout(noteResizeTimer); noteResizeTimer = null; }
   if (opening) {
     const input = document.getElementById('noteInput');
     input.value = currentData.vocab_note || '';
     post({ action: 'focus_input' });
-    setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 40);
+    noteFocusTimer = setTimeout(() => {
+      noteFocusTimer = null;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }, 40);
   }
   resizeToFit();
-  setTimeout(resizeToFit, 260);
+  noteResizeTimer = setTimeout(() => {
+    noteResizeTimer = null;
+    resizeToFit();
+  }, 260);
 };
 
 document.getElementById('noteCancelBtn').onclick = closeNoteBar;
@@ -1762,26 +1893,48 @@ document.getElementById('copyBtn').onclick = () => {
   post({ action: 'copy_text', text: txt });
   const svg = document.getElementById('copySvg');
   svg.innerHTML = '<polyline points="20 6 9 17 4 12"/>';
-  setTimeout(() => {
-    svg.innerHTML = '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>';
+  if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
+  copyFeedbackTimer = setTimeout(() => {
+    copyFeedbackTimer = null;
+    svg.innerHTML = COPY_ICON_DEFAULT;
   }, 1100);
 };
 
+function handleNativeMessage(msg) {
+  if (!msg) return;
+  if (msg.type === 'lookup_result') {
+    renderResult(msg);
+  } else if (msg.type === 'reveal') {
+    if (revealGuardTimer) { clearTimeout(revealGuardTimer); revealGuardTimer = null; }
+    revealCard();
+  } else if (msg.type === 'reset_anim') {
+    clearPopupTimers();
+    stopTts();
+    currentData = null;
+    cachedHlQuery = '';
+    cachedHlRegex = null;
+    document.getElementById('summaryList').textContent = '';
+    document.getElementById('detailBody').textContent = '';
+    document.getElementById('tabs').textContent = '';
+    document.getElementById('ttsMenu').classList.remove('open');
+    document.getElementById('noteBar').classList.remove('open');
+    document.getElementById('card').classList.remove('visible', 'animating');
+  }
+}
+
+window.__winkupReceive = (payload) => {
+  try {
+    const msg = (typeof payload === 'string') ? JSON.parse(payload) : payload;
+    handleNativeMessage(msg);
+  } catch (_) {}
+};
+
 if (window.chrome && window.chrome.webview) {
-  window.chrome.webview.addEventListener('message', (ev) => {
-    const msg = ev.data;
-    if (!msg) return;
-    if (msg.type === 'lookup_result') {
-      renderResult(msg);
-    } else if (msg.type === 'reveal') {
-      document.getElementById('card').classList.add('visible');
-    } else if (msg.type === 'reset_anim') {
-      stopPronunciation();
-      document.getElementById('ttsMenu').classList.remove('open');
-      document.getElementById('noteBar').classList.remove('open');
-      document.getElementById('card').classList.remove('visible');
-    }
-  });
+  window.chrome.webview.addEventListener('message', (ev) => handleNativeMessage(ev.data));
+}
+
+if ((window.chrome && window.chrome.webview) ||
+    (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.winkup)) {
   // Pre-warm English/Chinese font glyph caches so the first popup renders without font-load stutter
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.catch(() => {});

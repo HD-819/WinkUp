@@ -149,14 +149,28 @@ UpdateInfo check_for_update() {
                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX);
         if (status >= 200 && status < 300) {
             char buf[8192];
-            DWORD avail = 0;
-            while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+            bool read_ok = true;
+            while (true) {
+                DWORD avail = 0;
+                if (!WinHttpQueryDataAvailable(hReq, &avail)) {
+                    read_ok = false;
+                    break;
+                }
+                if (avail == 0) break;
                 DWORD to_read = avail > sizeof(buf) ? sizeof(buf) : avail;
                 DWORD rd = 0;
-                if (!WinHttpReadData(hReq, buf, to_read, &rd) || rd == 0) break;
+                if (!WinHttpReadData(hReq, buf, to_read, &rd)) {
+                    read_ok = false;
+                    break;
+                }
+                if (rd == 0) break;
                 body.append(buf, rd);
             }
-            req_ok = true;
+            if (read_ok && !body.empty()) {
+                req_ok = true;
+            } else {
+                info.error = "读取更新清单失败，网络连接中断";
+            }
         } else {
             info.error = "更新服务器返回状态码 " + std::to_string(status);
         }
@@ -249,16 +263,30 @@ bool download_and_launch_installer(
                 uint64_t downloaded = 0;
                 int last_pct = -1;
                 char buf[32768];
-                DWORD avail = 0;
-                ok = true;
-                while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
+                bool read_ok = true;
+                while (true) {
+                    DWORD avail = 0;
+                    if (!WinHttpQueryDataAvailable(hReq, &avail)) {
+                        read_ok = false;
+                        break;
+                    }
+                    if (avail == 0) break;
                     DWORD to_read = avail > sizeof(buf) ? sizeof(buf) : avail;
                     DWORD rd = 0;
-                    if (!WinHttpReadData(hReq, buf, to_read, &rd) || rd == 0) break;
+                    if (!WinHttpReadData(hReq, buf, to_read, &rd)) {
+                        read_ok = false;
+                        break;
+                    }
+                    if (rd == 0) break;
                     out.write(buf, rd);
+                    if (!out.good()) {
+                        read_ok = false;
+                        break;
+                    }
                     downloaded += rd;
                     if (total_len > 0 && on_progress) {
                         int pct = static_cast<int>((downloaded * 90) / total_len);
+                        if (pct > 90) pct = 90;
                         if (pct != last_pct) {
                             last_pct = pct;
                             on_progress(pct, "正在下载安装包 " + std::to_string(pct) + "%");
@@ -266,9 +294,12 @@ bool download_and_launch_installer(
                     }
                 }
                 out.close();
-                if (downloaded < 10240) {
+                if (!read_ok || downloaded < 10240 || (total_len > 0 && downloaded != total_len)) {
                     ok = false;
-                    err_out = "下载的安装包不完整";
+                    DeleteFileW(dest_path.c_str());
+                    err_out = "下载的安装包不完整或网络中断";
+                } else {
+                    ok = true;
                 }
             } else {
                 err_out = "无法写入临时安装包文件";

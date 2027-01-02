@@ -246,8 +246,8 @@ static LRESULT CALLBACK setup_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 return c;
             };
 
-            make(L"STATIC", L"WinkUp 安装向导", 0, 24, 18, 360, 28, 0, g_fontTitle);
-            make(L"STATIC", L"全局划词翻译工具 · 轻量化，低内存占用", 0, 24, 50, 420, 20, 0, g_fontSub);
+            make(L"STATIC", L"WinkUp " WINKUP_VERSION_WSTR L" 安装向导", 0, 24, 18, 360, 28, 0, g_fontTitle);
+            make(L"STATIC", L"全局划词翻译工具 · 轻量化架构，极低内存占用", 0, 24, 50, 420, 20, 0, g_fontSub);
 
             make(L"STATIC", L"安装位置：", 0, 24, 84, 100, 20, 0, g_fontBody);
             g_editPath = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", get_default_install_dir().c_str(),
@@ -332,7 +332,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
 
     HWND hwnd = CreateWindowExW(
-        0, L"WinkUpSetupWndClass", L"WinkUp 安装程序",
+        0, L"WinkUpSetupWndClass", L"WinkUp " WINKUP_VERSION_WSTR L" 安装程序",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
         x, y, w, h, nullptr, nullptr, hInst, nullptr);
 

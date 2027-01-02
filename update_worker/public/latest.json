@@ -1,7 +1,9 @@
 {
-    "version":  "1.4.3",
-    "released_at":  "2026-12-30",
-    "notes":  "v1.4.3 更新：修复 Ctrl+左键单击取词因双击时间窗叠加误触三击（整句/整段选中）的问题，默认精准自动框选单个单词（含 Word 等软件 UIA 词级回退），并在「触发与偏好设置 → Ctrl+左键」新增「自动框选单词 / 自动选取整句」自由切换选项。",
-    "download_url":  "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
-    "sha256":  "5b32a8437bd46b599a1671de440ad6c82ce47f01be79712b039736051b24e70b"
+  "version": "1.5.0",
+  "released_at": "2027-01-02",
+  "notes": "v1.5.0 重大更新：下架 macOS 版本，全新推出原生 Linux 版（C++20 + GTK3/WebKitGTK，支持 X11/Wayland 与 .deb/.tar.gz）；全量重构 Windows 取词与钩子引擎，深度修复 OneNote、Word、PDF、Electron、终端等复杂应用取词与快捷键冲突；全量内存优化（共享 WebView2 环境 + 后台自动挂起 + SQLite 按需释放 + 前端懒渲染），显著降低常驻内存。",
+  "download_url": "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
+  "sha256": "",
+  "linux_deb_url": "https://update.winkup.funcdle.win/WinkUp_Linux_x86_64.deb",
+  "linux_tar_url": "https://update.winkup.funcdle.win/WinkUp_Linux_x86_64.tar.gz"
 }

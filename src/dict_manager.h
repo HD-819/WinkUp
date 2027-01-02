@@ -41,7 +41,8 @@ public:
 
     void clear_cache();
     void close_open_dbs();
-    // Pre-opens enabled SQLite dicts with mmap & warms up TLS connection pool off the UI thread
+    void trim_memory();
+    // Pre-warms DNS/TLS connection pool off the UI thread (dicts open lazily on demand)
     void warm_up(const AppConfig& cfg);
 
 private:
@@ -52,7 +53,6 @@ private:
     DictEntryResult query_online(const std::string& text, const AppConfig& cfg);
     static std::string make_cache_key(const std::string& query, const AppConfig& cfg);
     void cache_put(const std::string& key, const std::vector<DictEntryResult>& entries);
-    void decorate_and_cache(LookupResponse& resp, const AppConfig& cfg, bool full_online);
 
     // Converters -> WinkUp SQLite format
     bool build_from_ecdict_csv(const std::string& csv_path, const std::string& out_db, int& count_out);
@@ -67,7 +67,7 @@ private:
                             std::function<void(int)> on_progress, std::string& err_out);
     bool http_request(const std::string& method, const std::string& url,
                       const std::string& body, const std::vector<std::wstring>& headers,
-                      std::string& resp_out);
+                      std::string& resp_out, int receive_timeout_ms = 4000);
 
     Storage& storage_;
     std::mutex mu_;

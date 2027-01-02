@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=WinkUp
+GenericName=Global Translator & Screenshot OCR
+Comment=Lightweight global text lookup, translator & offline OCR
+Comment[zh_CN]=轻量化全局划词翻译与多引擎截图 OCR 工具
+Exec=/usr/bin/winkup
+Icon=winkup
+Terminal=false
+Categories=Utility;Office;Education;
+Keywords=translate;dictionary;ocr;winkup;
+StartupNotify=true

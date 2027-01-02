@@ -5,9 +5,10 @@
 #include <windows.h>
 #include <wrl/client.h>
 #include "../third_party/webview2/WebView2.h"
-#include <functional>
-#include <string>
 #include <atomic>
+#include <functional>
+#include <memory>
+#include <string>
 
 class WebViewWindow {
 public:
@@ -27,12 +28,19 @@ public:
 
     void destroy();
 
-    HWND hwnd() const { return hwnd_; }
-    bool is_created() const { return hwnd_ != nullptr && IsWindow(hwnd_) != FALSE; }
-    bool is_visible() const { return hwnd_ && IsWindow(hwnd_) && IsWindowVisible(hwnd_); }
+    HWND hwnd() const { return hwnd_.load(); }
+    bool is_created() const {
+        HWND h = hwnd_.load();
+        return h != nullptr && IsWindow(h) != FALSE;
+    }
+    bool is_visible() const {
+        HWND h = hwnd_.load();
+        return h != nullptr && IsWindow(h) != FALSE && IsWindowVisible(h) != FALSE;
+    }
     bool is_active() const {
-        return hwnd_ && IsWindow(hwnd_) &&
-               (IsWindowVisible(hwnd_) || awaiting_bloom_.load() || pending_noanim_show_.load());
+        HWND h = hwnd_.load();
+        return h != nullptr && IsWindow(h) != FALSE &&
+               (IsWindowVisible(h) != FALSE || awaiting_bloom_.load() || pending_noanim_show_.load());
     }
 
     void post_json(const std::string& json_str);
@@ -45,26 +53,43 @@ public:
     void apply_backdrop(bool dark, bool acrylic);
     void begin_drag();
 
+    void suspend_if_hidden();
+    void trim_memory(bool suspend_now = false);
+    static void trim_process_working_sets();
+    static void release_shared_environment();
+
 private:
+    struct BloomSync {
+        std::atomic<bool> alive{true};
+        std::atomic<bool> animating{false};
+        std::atomic<uint32_t> gen{0};
+    };
+
     static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     void init_webview(const std::wstring& ui_dir, const std::wstring& user_data_dir, const std::wstring& page);
     void sync_bounds();
     double dpi_scale() const;
+    double dpi_scale_for_point(POINT pt) const;
+    void resume_if_suspended();
     void start_vsync_bloom();
     void stop_vsync_bloom();
 
-    HWND hwnd_ = nullptr;
+    std::atomic<HWND> hwnd_{nullptr};
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+    std::shared_ptr<BloomSync> bloom_sync_ = std::make_shared<BloomSync>();
+
     bool is_popup_ = false;
     bool dark_ = false;
     bool acrylic_ = true;
     bool ready_ = false;
+    bool suspended_ = false;
+    bool suspending_ = false;
+    bool want_resume_ = false;
     std::atomic<bool> awaiting_bloom_{false};
     std::atomic<bool> pending_noanim_show_{false};
     bool reveal_sent_ = false;
     bool open_above_ = true;
-    std::atomic<bool> animating_{false};
-    std::atomic<uint32_t> anim_gen_{0};
     POINT last_anchor_ = {0, 0};
 
     // Fallback geometry for animation-disabled instant show
