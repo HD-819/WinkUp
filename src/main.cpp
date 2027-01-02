@@ -82,6 +82,7 @@ struct AppState {
     uint64_t hold_last_move_tick = 0;
     bool hold_triggered = false;
     bool hold_saw_ibeam = false;
+    bool hold_dragged = false;
 
     POINT last_watchdog_cursor{0, 0};
     bool has_watchdog_cursor = false;
@@ -1065,17 +1066,18 @@ static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool
 }
 
 static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial_saw_ibeam = false,
-                              uint64_t already_settled_ms = 0) {
+                              uint64_t already_settled_ms = 0, bool initial_dragged = false) {
     if (g_app.paused || ocr::is_snipping()) return;
     if (selection::is_foreground_blacklisted(g_app.config.blacklist)) return;
 
     uint64_t seq = ++g_app.lookup_seq;
     AppConfig cfg_copy = g_app.config;
 
-    std::thread([pt, seq, cfg_copy, verify_stable, initial_saw_ibeam, already_settled_ms]() {
+    std::thread([pt, seq, cfg_copy, verify_stable, initial_saw_ibeam, already_settled_ms, initial_dragged]() {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         POINT anchor = pt;
         bool saw_ibeam = initial_saw_ibeam || selection::is_text_cursor();
+        bool dragged = initial_dragged;
 
         if (verify_stable) {
             // Respect user's hold_duration_ms accurately (floor 120ms, no artificial 350ms+60ms inflation)
@@ -1098,21 +1100,21 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial
                 int dy = cur.y - anchor.y;
                 if (dx * dx + dy * dy > 64) { // ~8px forgiving jitter radius
                     anchor = cur;
+                    dragged = true;
                     settled_ms = 0;
                     continue;
                 }
                 settled_ms += step_ms;
             }
 
-            // Do NOT gate Ctrl+C on saw_ibeam (OneNote, PDF viewers, Electron apps often show custom cursors).
-            // Only reject explicit non-text action cursors or verified non-text controls when not over I-beam.
+            // Reject explicit non-text action cursors or verified non-text controls when not over I-beam.
             if (selection::is_non_text_action_cursor() ||
                 (!saw_ibeam && selection::is_non_text_control_at(anchor))) {
                 CoUninitialize();
                 return;
             }
 
-            // Universal fast path: capture immediately while holding (instant popup in browsers, PDFs, editors).
+            // Pure in-hold trigger: capture immediately while the mouse button is still held down.
             std::string text = utf::normalize_pdf_text(
                 selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
             if (!text.empty() && seq == g_app.lookup_seq.load()) {
@@ -1121,28 +1123,23 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial
                 return;
             }
 
-            // Universal fallback: if an app only commits drag-selection on mouse-up, arm release capture.
-            if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) {
-                input_hook::set_pending_release_capture(true);
-                if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0 && input_hook::consume_pending_release_capture()) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(15));
-                    if (seq == g_app.lookup_seq.load()) {
-                        text = utf::normalize_pdf_text(
-                            selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
-                        if (!text.empty() && seq == g_app.lookup_seq.load()) {
-                            run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
-                        }
+            // Universal drag-commit fallback (still strictly in-hold, never on user release!):
+            // If the user dragged to select text and the target app's drag-capture loop ignores Ctrl+C
+            // until WM_LBUTTONUP, inject a single synthetic LEFTUP to commit the selection right now
+            // and pop up immediately while the user's finger is still holding the button.
+            if (dragged && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 && seq == g_app.lookup_seq.load()) {
+                INPUT up{};
+                up.type = INPUT_MOUSE;
+                up.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+                SendInput(1, &up, sizeof(INPUT));
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                if (seq == g_app.lookup_seq.load()) {
+                    text = utf::normalize_pdf_text(
+                        selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
+                    if (!text.empty() && seq == g_app.lookup_seq.load()) {
+                        run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
                     }
                 }
-                CoUninitialize();
-                return;
-            }
-
-            // Button was released while capture was running: retry once now that selection is committed.
-            text = utf::normalize_pdf_text(
-                selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
-            if (!text.empty() && seq == g_app.lookup_seq.load()) {
-                run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
             }
             CoUninitialize();
             return;
@@ -1231,7 +1228,7 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_app.hold_last_move_tick = GetTickCount64();
             g_app.hold_triggered = false;
             g_app.hold_saw_ibeam = selection::is_text_cursor();
-            input_hook::set_pending_release_capture(false);
+            g_app.hold_dragged = false;
             // Cheap 25ms poll: the mouse hook itself stays completely free of mouse-move work.
             SetTimer(hwnd, TIMER_HOLD, 25, nullptr);
             return 0;
@@ -1296,13 +1293,14 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     }
                     g_app.hold_pt = cur;
                     g_app.hold_last_move_tick = now;
+                    g_app.hold_dragged = true;
                     return 0;
                 }
                 uint64_t settled = now - g_app.hold_last_move_tick;
                 if (!g_app.hold_triggered && settled >= 50) {
                     g_app.hold_triggered = true;
                     KillTimer(hwnd, TIMER_HOLD);
-                    trigger_lookup_at(g_app.hold_pt, true, g_app.hold_saw_ibeam, settled);
+                    trigger_lookup_at(g_app.hold_pt, true, g_app.hold_saw_ibeam, settled, g_app.hold_dragged);
                 }
             }
             return 0;
@@ -1310,30 +1308,6 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_APP_FORCE_TRIGGER: {
             POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
             trigger_lookup_at(pt);
-            return 0;
-        }
-
-        case WM_APP_HOLD_RELEASE_LOOKUP: {
-            if (g_app.paused || ocr::is_snipping()) return 0;
-            if (selection::is_foreground_blacklisted(g_app.config.blacklist)) return 0;
-            POINT pt{static_cast<LONG>(wp), static_cast<LONG>(lp)};
-            uint64_t seq = ++g_app.lookup_seq;
-            AppConfig cfg_copy = g_app.config;
-            std::thread([pt, seq, cfg_copy]() {
-                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-                // Brief settle so OneNote/Word/Electron commits selection after WM_LBUTTONUP
-                std::this_thread::sleep_for(std::chrono::milliseconds(15));
-                if (seq != g_app.lookup_seq.load()) {
-                    CoUninitialize();
-                    return;
-                }
-                std::string text = utf::normalize_pdf_text(
-                    selection::capture_text(pt, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
-                if (!text.empty() && seq == g_app.lookup_seq.load()) {
-                    run_lookup_pipeline(text, pt, seq, cfg_copy, false, true);
-                }
-                CoUninitialize();
-            }).detach();
             return 0;
         }
 

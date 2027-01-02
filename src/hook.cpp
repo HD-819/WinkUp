@@ -24,7 +24,6 @@ static std::atomic<bool> g_hook_ok{false};
 static std::atomic<HWND> g_popup_hwnd{nullptr};
 static std::atomic<bool> g_popup_visible{false};
 static std::atomic<bool> g_popup_pinned{false};
-static std::atomic<bool> g_pending_release_capture{false};
 
 // Config atomics (lock-free read inside hook callbacks)
 static std::atomic<bool> g_trigger_hold{true};
@@ -97,7 +96,6 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                     g_alt_clean = false;
                     g_shift_clean = false;
                     g_swallow_next_lbutton_up = false;
-                    g_pending_release_capture.store(false, std::memory_order_relaxed);
 
                     if (ocr::is_snipping()) {
                         g_lbutton_down = false;
@@ -121,7 +119,6 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                         g_ctrl_click_pending = false;
                         g_swallow_next_lbutton_up = true;
                         g_swallow_next_rbutton_up = true;
-                        g_pending_release_capture.store(false, std::memory_order_relaxed);
                         PostMessageW(g_target_hwnd, WM_APP_CANCEL_HOLD, 0, 0);
                         PostMessageW(g_target_hwnd, WM_APP_OCR_TRIGGER, 0, 0);
                         return 1;
@@ -156,7 +153,6 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                         g_lbutton_down = false;
                         g_rbutton_down = false;
                         g_ctrl_click_pending = false;
-                        g_pending_release_capture.store(false, std::memory_order_relaxed);
                         break;
                     }
                     // Guard against stuck button state across UAC / lock screen
@@ -170,7 +166,6 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                         g_rbutton_down = false;
                         g_ctrl_click_pending = false;
                         g_swallow_next_rbutton_up = true;
-                        g_pending_release_capture.store(false, std::memory_order_relaxed);
                         PostMessageW(g_target_hwnd, WM_APP_CANCEL_HOLD, 0, 0);
                         PostMessageW(g_target_hwnd, WM_APP_OCR_TRIGGER, 0, 0);
                         return 1; // swallow chord press & matching UP prevents stray context menu
@@ -199,20 +194,11 @@ static LRESULT CALLBACK mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
                         g_swallow_next_lbutton_up = false;
                         g_lbutton_down = false;
                         g_ctrl_click_pending = false;
-                        g_pending_release_capture.store(false, std::memory_order_relaxed);
                         return 1;
                     }
                     if (g_lbutton_down) {
                         g_lbutton_down = false;
                         PostMessageW(g_target_hwnd, WM_APP_CANCEL_HOLD, 0, 0);
-                    }
-                    // Deferred release capture for OneNote / Word / Office / PDF where selection
-                    // commits or copies cleanly only after LBUTTON is released.
-                    if (g_pending_release_capture.exchange(false, std::memory_order_acq_rel)) {
-                        if (!point_in_popup(pt)) {
-                            PostMessageW(g_target_hwnd, WM_APP_HOLD_RELEASE_LOOKUP,
-                                         static_cast<WPARAM>(pt.x), static_cast<LPARAM>(pt.y));
-                        }
                     }
                     if (g_ctrl_click_pending) {
                         g_ctrl_click_pending = false;
@@ -491,7 +477,6 @@ void reinstall() {
     g_shift_is_down = false;
     g_ctrl_d_down = false;
     g_ocr_key_down = false;
-    g_pending_release_capture.store(false, std::memory_order_relaxed);
     g_last_event_tick.store(GetTickCount64(), std::memory_order_relaxed);
     install(target);
 }
@@ -526,14 +511,6 @@ void set_popup_state(HWND popup_hwnd, bool visible, bool pinned) {
     g_popup_hwnd.store(popup_hwnd, std::memory_order_release);
     g_popup_visible.store(visible, std::memory_order_relaxed);
     g_popup_pinned.store(pinned, std::memory_order_relaxed);
-}
-
-void set_pending_release_capture(bool pending) {
-    g_pending_release_capture.store(pending, std::memory_order_release);
-}
-
-bool consume_pending_release_capture() {
-    return g_pending_release_capture.exchange(false, std::memory_order_acq_rel);
 }
 
 } // namespace input_hook
