@@ -630,14 +630,16 @@ std::string Storage::export_vocab_anki_tsv() {
     auto items = list_vocab("", 10000);
     std::ostringstream oss;
     for (const auto& v : items) {
-        std::string trans = v.translation;
-        std::replace(trans.begin(), trans.end(), '\n', ' ');
-        std::replace(trans.begin(), trans.end(), '\t', ' ');
-        std::string note = v.note;
-        std::replace(note.begin(), note.end(), '\n', ' ');
-        std::replace(note.begin(), note.end(), '\t', ' ');
-        oss << v.word << "\t"
-            << (v.phonetic.empty() ? "" : "[" + v.phonetic + "] ") << trans
+        auto clean_tsv = [](std::string s) {
+            s.erase(std::remove(s.begin(), s.end(), '\r'), s.end());
+            std::replace(s.begin(), s.end(), '\n', ' ');
+            std::replace(s.begin(), s.end(), '\t', ' ');
+            return s;
+        };
+        std::string trans = clean_tsv(v.translation);
+        std::string note = clean_tsv(v.note);
+        oss << clean_tsv(v.word) << "\t"
+            << (v.phonetic.empty() ? "" : "[" + clean_tsv(v.phonetic) + "] ") << trans
             << (note.empty() ? "" : " | 备注: " + note) << "\n";
     }
     return oss.str();

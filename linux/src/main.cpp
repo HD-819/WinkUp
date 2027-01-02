@@ -1116,7 +1116,8 @@ static bool try_send_ipc_command(const std::string& cmd) {
     std::snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sp.c_str());
     if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
         std::string msg = cmd + "\n";
-        (void)::write(fd, msg.data(), msg.size());
+        ssize_t written = ::write(fd, msg.data(), msg.size());
+        (void)written;
         ::close(fd);
         return true;
     }
