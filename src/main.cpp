@@ -1066,26 +1066,27 @@ static void trigger_lookup_with_text(const std::string& raw_text, POINT pt, bool
 }
 
 static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial_saw_ibeam = false,
-                              uint64_t already_settled_ms = 0, bool initial_dragged = false) {
+                              bool initial_dragged = false) {
     if (g_app.paused || ocr::is_snipping()) return;
     if (selection::is_foreground_blacklisted(g_app.config.blacklist)) return;
 
     uint64_t seq = ++g_app.lookup_seq;
     AppConfig cfg_copy = g_app.config;
 
-    std::thread([pt, seq, cfg_copy, verify_stable, initial_saw_ibeam, already_settled_ms, initial_dragged]() {
+    std::thread([pt, seq, cfg_copy, verify_stable, initial_saw_ibeam, initial_dragged]() {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         POINT anchor = pt;
         bool saw_ibeam = initial_saw_ibeam || selection::is_text_cursor();
         bool dragged = initial_dragged;
 
         if (verify_stable) {
-            // Respect user's hold_duration_ms accurately (floor 120ms, no artificial 350ms+60ms inflation)
-            const int target_ms = (std::max)(120, cfg_copy.hold_duration_ms);
-            constexpr int step_ms = 25;
-            int settled_ms = static_cast<int>(already_settled_ms);
+            // Exact v1.4.3 dwell timing: require full >=350ms stationary hold after initial 60ms settle
+            // so slow text dragging never triggers a premature popup mid-selection.
+            const int stable_ms = (std::max)(350, cfg_copy.hold_duration_ms);
+            constexpr int step_ms = 35;
+            int settled_ms = 0;
 
-            while (settled_ms < target_ms) {
+            while (settled_ms < stable_ms) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(step_ms));
                 if (seq != g_app.lookup_seq.load() || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) {
                     CoUninitialize();
@@ -1229,8 +1230,8 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_app.hold_triggered = false;
             g_app.hold_saw_ibeam = selection::is_text_cursor();
             g_app.hold_dragged = false;
-            // Cheap 25ms poll: the mouse hook itself stays completely free of mouse-move work.
-            SetTimer(hwnd, TIMER_HOLD, 25, nullptr);
+            // Cheap 30ms poll: the mouse hook itself stays completely free of mouse-move work.
+            SetTimer(hwnd, TIMER_HOLD, 30, nullptr);
             return 0;
 
         case WM_APP_CANCEL_HOLD:
@@ -1296,11 +1297,10 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     g_app.hold_dragged = true;
                     return 0;
                 }
-                uint64_t settled = now - g_app.hold_last_move_tick;
-                if (!g_app.hold_triggered && settled >= 50) {
+                if (!g_app.hold_triggered && now - g_app.hold_last_move_tick >= 60) {
                     g_app.hold_triggered = true;
                     KillTimer(hwnd, TIMER_HOLD);
-                    trigger_lookup_at(g_app.hold_pt, true, g_app.hold_saw_ibeam, settled, g_app.hold_dragged);
+                    trigger_lookup_at(g_app.hold_pt, true, g_app.hold_saw_ibeam, g_app.hold_dragged);
                 }
             }
             return 0;
