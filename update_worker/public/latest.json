@@ -3,7 +3,7 @@
   "released_at": "2027-01-02",
   "notes": "v1.5.0 重大更新：下架 macOS 版本，全新推出原生 Linux 版（C++20 + GTK3/WebKitGTK，支持 X11/Wayland 与 .deb/.tar.gz）；全量重构 Windows 取词与钩子引擎，深度修复 OneNote、Word、PDF、Electron、终端等复杂应用取词与快捷键冲突；全量内存优化（共享 WebView2 环境 + 后台自动挂起 + SQLite 按需释放 + 前端懒渲染），显著降低常驻内存。",
   "download_url": "https://update.winkup.funcdle.win/WinkUp_Setup.exe",
-  "sha256": "",
+  "sha256": "388754f4ed02a420c9dccc78cf95915bad923ea64fead38678005da767c88e94",
   "linux_deb_url": "https://update.winkup.funcdle.win/WinkUp_Linux_x86_64.deb",
   "linux_tar_url": "https://update.winkup.funcdle.win/WinkUp_Linux_x86_64.tar.gz"
 }
