@@ -7,8 +7,8 @@
 <link rel="icon" href="winkup-icon.png">
 <style>
   :root {
-    /* Pure transparent root so native Win11 Mica fills the entire console seamlessly during resize */
-    --bg: transparent;
+    /* Subtle frosted tint over native Win10-style BlurBehind glass for crisp legibility on both Win10 & Win11 */
+    --bg: rgba(245, 247, 251, 0.32);
     --sidebar: rgba(238, 241, 247, 0.08);
     --card: rgba(255, 255, 255, 0.14);
     --card-strong: rgba(255, 255, 255, 0.22);
@@ -33,7 +33,7 @@
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: transparent;
+      --bg: rgba(22, 24, 30, 0.42);
       --sidebar: rgba(22, 22, 32, 0.08);
       --card: rgba(44, 44, 56, 0.12);
       --card-strong: rgba(58, 58, 72, 0.20);
@@ -58,7 +58,7 @@
     }
   }
   :root[data-theme="dark"] {
-    --bg: transparent;
+    --bg: rgba(22, 24, 30, 0.42);
     --sidebar: rgba(22, 22, 32, 0.08);
     --card: rgba(44, 44, 56, 0.12);
     --card-strong: rgba(58, 58, 72, 0.20);

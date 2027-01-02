@@ -362,7 +362,7 @@ LRESULT WebViewWindow::handle_msg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                         controller_->put_IsVisible(TRUE);
                         controller_->NotifyParentWindowPositionChanged();
                     }
-                    anim_dur_ms_ = 620.0;
+                    anim_dur_ms_ = 240.0;
                     start_vsync_bloom();
                     reveal_sent_ = true;
                     post_json("{\"type\":\"reveal\"}");
@@ -526,42 +526,42 @@ void WebViewWindow::apply_backdrop(bool dark, bool acrylic) {
     DWORD corner = 2; // DWMWCP_ROUND
     DwmSetWindowAttribute(h, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof(corner));
 
-    // Extend glass frame into entire client area so per-pixel alpha exposes live Acrylic blur
+    // Disable Win11 Mica/SystemBackdrop so both Win10 and Win11 use the exact same classic
+    // Win10 live Gaussian frosted glass (ACCENT_ENABLE_BLURBEHIND) without Win11 whitewash or Mica opacity.
+    DWORD no_sys_backdrop = 1; // DWMSBT_NONE
+    DwmSetWindowAttribute(h, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &no_sys_backdrop, sizeof(no_sys_backdrop));
+
+    // Extend glass frame into entire client area so per-pixel alpha exposes live DWM blur
     MARGINS margins = {-1, -1, -1, -1};
     DwmExtendFrameIntoClientArea(h, &margins);
 
-    if (is_popup_) {
-        struct ACCENT_POLICY {
-            int AccentState;
-            int AccentFlags;
-            DWORD GradientColor;
-            int AnimationId;
-        };
-        struct WINDOWCOMPOSITIONATTRIBDATA {
-            int Attrib;
-            PVOID pvData;
-            SIZE_T cbData;
-        };
-        using pSetWindowCompositionAttribute = BOOL(WINAPI*)(HWND, WINDOWCOMPOSITIONATTRIBDATA*);
-        static auto fnSetWCA = reinterpret_cast<pSetWindowCompositionAttribute>(
-            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
-        if (fnSetWCA) {
-            ACCENT_POLICY policy{};
-            if (acrylic) {
-                // ACCENT_ENABLE_ACRYLICBLURBEHIND (4) with absolute minimum non-zero alpha (0.4%-0.8%)
-                // for maximum possible light transmittance on Win11 without black-window fallback.
-                policy.AccentState = 4; // ACCENT_ENABLE_ACRYLICBLURBEHIND
-                policy.AccentFlags = 2;
-                policy.GradientColor = dark ? 0x02141418 : 0x01FFFFFF;
-            } else {
-                policy.AccentState = 0;
-            }
-            WINDOWCOMPOSITIONATTRIBDATA data{19 /* WCA_ACCENT_POLICY */, &policy, sizeof(policy)};
-            fnSetWCA(h, &data);
+    struct ACCENT_POLICY {
+        int AccentState;
+        int AccentFlags;
+        DWORD GradientColor;
+        int AnimationId;
+    };
+    struct WINDOWCOMPOSITIONATTRIBDATA {
+        int Attrib;
+        PVOID pvData;
+        SIZE_T cbData;
+    };
+    using pSetWindowCompositionAttribute = BOOL(WINAPI*)(HWND, WINDOWCOMPOSITIONATTRIBDATA*);
+    static auto fnSetWCA = reinterpret_cast<pSetWindowCompositionAttribute>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
+    if (fnSetWCA) {
+        ACCENT_POLICY policy{};
+        if (acrylic) {
+            // ACCENT_ENABLE_BLURBEHIND (3): classic Win10 frosted glass blur — identical on Win10 & Win11,
+            // zero milky Win11 Acrylic haze and zero DWM resize/move stutter.
+            policy.AccentState = 3; // ACCENT_ENABLE_BLURBEHIND
+            policy.AccentFlags = 2;
+            policy.GradientColor = dark ? 0x00141418 : 0x00FFFFFF;
+        } else {
+            policy.AccentState = 0;
         }
-    } else {
-        DWORD backdrop = acrylic ? 2 /* DWMSBT_MAINWINDOW (Mica) */ : 1 /* DWMSBT_NONE */;
-        DwmSetWindowAttribute(h, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &backdrop, sizeof(backdrop));
+        WINDOWCOMPOSITIONATTRIBDATA data{19 /* WCA_ACCENT_POLICY */, &policy, sizeof(policy)};
+        fnSetWCA(h, &data);
     }
     InvalidateRect(h, nullptr, FALSE);
 }
@@ -860,7 +860,7 @@ void WebViewWindow::show_popup_near(POINT pt, int logical_w, int logical_h, bool
     awaiting_bloom_.store(true);
     anim_start_x_ = seed_x; anim_start_y_ = seed_y; anim_start_w_ = seed_w; anim_start_h_ = seed_h;
     anim_target_x_ = x;     anim_target_y_ = y;     anim_target_w_ = w;     anim_target_h_ = hh;
-    SetTimer(h, 98, 120, nullptr);
+    SetTimer(h, 98, 60, nullptr);
 }
 
 void WebViewWindow::resize_popup(int logical_w, int logical_h) {
@@ -924,7 +924,7 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
         anim_target_y_ = y;
         anim_target_w_ = w;
         anim_target_h_ = hh;
-        anim_dur_ms_ = 620.0;
+        anim_dur_ms_ = 240.0;
         SetWindowPos(h, HWND_TOPMOST, anim_start_x_, anim_start_y_, anim_start_w_, anim_start_h_,
                      SWP_NOACTIVATE | SWP_SHOWWINDOW);
         if (controller_) {
@@ -957,7 +957,7 @@ void WebViewWindow::resize_popup(int logical_w, int logical_h) {
             anim_start_w_ = cw;          anim_start_h_ = ch;
             anim_target_x_ = x;          anim_target_y_ = y;
             anim_target_w_ = w;          anim_target_h_ = hh;
-            anim_dur_ms_ = 220.0;
+            anim_dur_ms_ = 140.0;
             start_vsync_bloom();
         } else {
             anim_target_x_ = x; anim_target_y_ = y; anim_target_w_ = w; anim_target_h_ = hh;

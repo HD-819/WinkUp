@@ -8,6 +8,9 @@
 #include <unordered_map>
 #include <vector>
 
+struct sqlite3;
+struct sqlite3_stmt;
+
 class DictManager {
 public:
     using ProgressCallback = std::function<void(const std::string& dict_id, int progress, const std::string& status, bool done, bool ok)>;
@@ -69,10 +72,15 @@ private:
                       const std::string& body, const std::vector<std::wstring>& headers,
                       std::string& resp_out, int receive_timeout_ms = 4000);
 
+    struct OpenDict {
+        sqlite3* db = nullptr;
+        sqlite3_stmt* stmt = nullptr;
+    };
+
     Storage& storage_;
     std::mutex mu_;
     std::mutex db_mu_;
-    std::unordered_map<std::string, sqlite3*> open_dbs_;
+    std::unordered_map<std::string, OpenDict> open_dbs_;
     void* http_session_ = nullptr; // persistent HINTERNET session for TLS/Keep-Alive reuse
     std::vector<DictCatalogItem> catalog_;
 

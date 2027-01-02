@@ -9,6 +9,9 @@
 #include <unordered_map>
 #include <vector>
 
+struct sqlite3;
+struct sqlite3_stmt;
+
 class DictManager {
 public:
     using ProgressCallback = std::function<void(const std::string& dict_id, int progress, const std::string& status, bool done, bool ok)>;
@@ -49,6 +52,7 @@ public:
 private:
     struct OpenDbEntry {
         sqlite3* db = nullptr;
+        sqlite3_stmt* stmt = nullptr;
         uint64_t last_used_ms = 0;
     };
 

@@ -337,7 +337,14 @@ void DictManager::warm_up(const AppConfig& cfg) {
 void DictManager::close_open_dbs() {
     std::lock_guard<std::mutex> lk(db_mu_);
     for (auto& [path, entry] : open_dbs_) {
-        if (entry.db) sqlite3_close(entry.db);
+        if (entry.stmt) {
+            sqlite3_finalize(entry.stmt);
+            entry.stmt = nullptr;
+        }
+        if (entry.db) {
+            sqlite3_close(entry.db);
+            entry.db = nullptr;
+        }
     }
     open_dbs_.clear();
 }
@@ -349,6 +356,7 @@ void DictManager::trim_memory(bool close_all_handles) {
         for (auto it = open_dbs_.begin(); it != open_dbs_.end(); ) {
             bool idle = close_all_handles || (now > it->second.last_used_ms && (now - it->second.last_used_ms) > 30000ULL);
             if (idle) {
+                if (it->second.stmt) sqlite3_finalize(it->second.stmt);
                 if (it->second.db) sqlite3_close(it->second.db);
                 it = open_dbs_.erase(it);
             } else {
@@ -1223,51 +1231,55 @@ bool DictManager::import_local_file(const std::string& file_path, const std::str
 
 bool DictManager::query_single_sqlite(const Storage::InstalledDictMeta& meta, const std::string& word, DictEntryResult& out) {
     std::lock_guard<std::mutex> lk(db_mu_);
-    sqlite3* db = nullptr;
+    sqlite3_stmt* stmt = nullptr;
     const uint64_t now = utf::now_ms();
     auto it = open_dbs_.find(meta.file_path);
     if (it != open_dbs_.end()) {
-        db = it->second.db;
+        stmt = it->second.stmt;
         it->second.last_used_ms = now;
     } else {
+        sqlite3* db = nullptr;
         if (sqlite3_open_v2(meta.file_path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
             if (db) sqlite3_close(db);
             return false;
         }
-        // Low-memory SQLite settings: disable mmap RSS bloat and cap page cache at 512 KB
-        sqlite3_exec(db, "PRAGMA mmap_size=0; PRAGMA cache_size=-512; PRAGMA temp_store=MEMORY;", nullptr, nullptr, nullptr);
-        open_dbs_[meta.file_path] = OpenDbEntry{db, now};
+        // Lightweight 16MB mmap + 1.5MB page cache + cached prepared statement for fast ARM64/x64 lookups
+        sqlite3_exec(db, "PRAGMA mmap_size=16777216; PRAGMA cache_size=-1500; PRAGMA temp_store=MEMORY; PRAGMA query_only=ON;", nullptr, nullptr, nullptr);
+        const char* sql = "SELECT word, phonetic, definition, translation, pos, tag, exchange FROM stardict WHERE word = ? COLLATE NOCASE LIMIT 1;";
+        if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            if (stmt) sqlite3_finalize(stmt);
+            sqlite3_close(db);
+            return false;
+        }
+        open_dbs_[meta.file_path] = OpenDbEntry{db, stmt, now};
     }
 
+    if (!stmt) return false;
     auto candidates = generate_lemma_candidates(word);
     bool found = false;
-    sqlite3_stmt* stmt = nullptr;
-    const char* sql = "SELECT word, phonetic, definition, translation, pos, tag, exchange FROM stardict WHERE word = ? COLLATE NOCASE LIMIT 1;";
-    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        for (const auto& cand : candidates) {
-            sqlite3_reset(stmt);
-            sqlite3_bind_text(stmt, 1, cand.c_str(), -1, SQLITE_TRANSIENT);
-            if (sqlite3_step(stmt) == SQLITE_ROW) {
-                auto col = [&](int idx) -> std::string {
-                    const unsigned char* t = sqlite3_column_text(stmt, idx);
-                    return t ? reinterpret_cast<const char*>(t) : "";
-                };
-                out.dict_id = meta.id;
-                out.dict_name = meta.name;
-                out.word = col(0);
-                out.phonetic = col(1);
-                out.definition = col(2);
-                out.translation = col(3);
-                out.pos = col(4);
-                out.tag = col(5);
-                out.exchange = col(6);
-                out.is_online = false;
-                found = true;
-                break;
-            }
+    for (const auto& cand : candidates) {
+        sqlite3_reset(stmt);
+        sqlite3_bind_text(stmt, 1, cand.c_str(), static_cast<int>(cand.size()), SQLITE_STATIC);
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            auto col = [&](int idx) -> std::string {
+                const unsigned char* t = sqlite3_column_text(stmt, idx);
+                return t ? reinterpret_cast<const char*>(t) : "";
+            };
+            out.dict_id = meta.id;
+            out.dict_name = meta.name;
+            out.word = col(0);
+            out.phonetic = col(1);
+            out.definition = col(2);
+            out.translation = col(3);
+            out.pos = col(4);
+            out.tag = col(5);
+            out.exchange = col(6);
+            out.is_online = false;
+            found = true;
+            break;
         }
-        sqlite3_finalize(stmt);
     }
+    sqlite3_reset(stmt);
     return found;
 }
 
