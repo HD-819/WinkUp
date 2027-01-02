@@ -526,10 +526,10 @@ void WebViewWindow::apply_backdrop(bool dark, bool acrylic) {
     DWORD corner = 2; // DWMWCP_ROUND
     DwmSetWindowAttribute(h, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof(corner));
 
-    // Disable Win11 Mica/SystemBackdrop so both Win10 and Win11 use the exact same classic
-    // Win10 live Gaussian frosted glass (ACCENT_ENABLE_BLURBEHIND) without Win11 whitewash or Mica opacity.
-    DWORD no_sys_backdrop = 1; // DWMSBT_NONE
-    DwmSetWindowAttribute(h, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &no_sys_backdrop, sizeof(no_sys_backdrop));
+    // Keep DWMWA_SYSTEMBACKDROP_TYPE at DWMSBT_AUTO (0) so Win11 does NOT override or disable
+    // SetWindowCompositionAttribute (DWMSBT_NONE suppresses DWM blur on Win11 22H2+ causing clear transparency).
+    DWORD auto_sys_backdrop = 0; // DWMSBT_AUTO
+    DwmSetWindowAttribute(h, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &auto_sys_backdrop, sizeof(auto_sys_backdrop));
 
     // Extend glass frame into entire client area so per-pixel alpha exposes live DWM blur
     MARGINS margins = {-1, -1, -1, -1};
@@ -552,11 +552,11 @@ void WebViewWindow::apply_backdrop(bool dark, bool acrylic) {
     if (fnSetWCA) {
         ACCENT_POLICY policy{};
         if (acrylic) {
-            // ACCENT_ENABLE_BLURBEHIND (3): classic Win10 frosted glass blur — identical on Win10 & Win11,
-            // zero milky Win11 Acrylic haze and zero DWM resize/move stutter.
-            policy.AccentState = 3; // ACCENT_ENABLE_BLURBEHIND
+            // ACCENT_ENABLE_ACRYLICBLURBEHIND (4) with non-zero ABGR tint:
+            // true Win10 Fluent frosted glass blur that renders identically on both Win10 & Win11.
+            policy.AccentState = 4; // ACCENT_ENABLE_ACRYLICBLURBEHIND
             policy.AccentFlags = 2;
-            policy.GradientColor = dark ? 0x00141418 : 0x00FFFFFF;
+            policy.GradientColor = dark ? 0x66181A20 : 0x55F4F6FA;
         } else {
             policy.AccentState = 0;
         }

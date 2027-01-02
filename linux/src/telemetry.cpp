@@ -134,7 +134,7 @@ void post_heartbeat(const std::string& device_id, int delta_sec) {
         {"device_id", device_id},
         {"os", "linux"},
         {"arch", current_arch()},
-        {"version", WINKUP_VERSION},
+        {"version", WINKUP_VERSION_STR},
         {"delta_sec", delta_sec}
     };
     std::string body = payload.dump();
