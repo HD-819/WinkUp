@@ -526,8 +526,29 @@ void WebViewWindow::apply_backdrop(bool dark, bool acrylic) {
     DWORD corner = 2; // DWMWCP_ROUND
     DwmSetWindowAttribute(h, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof(corner));
 
-    // Keep DWMWA_SYSTEMBACKDROP_TYPE at DWMSBT_AUTO (0) so Win11 does NOT override or disable
-    // SetWindowCompositionAttribute (DWMSBT_NONE suppresses DWM blur on Win11 22H2+ causing clear transparency).
+    if (!is_popup_) {
+        // Console (main App window): always crisp & opaque (no glass transparency)
+        DWORD no_sys_backdrop = 1; // DWMSBT_NONE
+        DwmSetWindowAttribute(h, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &no_sys_backdrop, sizeof(no_sys_backdrop));
+        MARGINS margins = {0, 0, 0, 0};
+        DwmExtendFrameIntoClientArea(h, &margins);
+        struct ACCENT_POLICY { int AccentState; int AccentFlags; DWORD GradientColor; int AnimationId; };
+        struct WINDOWCOMPOSITIONATTRIBDATA { int Attrib; PVOID pvData; SIZE_T cbData; };
+        using pSetWindowCompositionAttribute = BOOL(WINAPI*)(HWND, WINDOWCOMPOSITIONATTRIBDATA*);
+        static auto fnSetWCA = reinterpret_cast<pSetWindowCompositionAttribute>(
+            GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
+        if (fnSetWCA) {
+            ACCENT_POLICY policy{};
+            policy.AccentState = 0; // ACCENT_DISABLED
+            WINDOWCOMPOSITIONATTRIBDATA data{19, &policy, sizeof(policy)};
+            fnSetWCA(h, &data);
+        }
+        InvalidateRect(h, nullptr, TRUE);
+        return;
+    }
+
+    // Popup (translation card): Win10 Fluent frosted glass on both Win10 & Win11.
+    // Keep DWMWA_SYSTEMBACKDROP_TYPE at DWMSBT_AUTO (0) so Win11 does NOT suppress SetWindowCompositionAttribute.
     DWORD auto_sys_backdrop = 0; // DWMSBT_AUTO
     DwmSetWindowAttribute(h, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &auto_sys_backdrop, sizeof(auto_sys_backdrop));
 
