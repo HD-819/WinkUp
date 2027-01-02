@@ -1160,12 +1160,6 @@ static void send_ctrl_c(bool use_ctrl_shift_c) {
     }
 }
 
-static bool is_slow_clipboard_office_app() {
-    std::string proc = utf::to_lower(get_foreground_process_name());
-    return proc == "onenote.exe" || proc == "onenoteim.exe" ||
-           proc == "winword.exe" || proc == "excel.exe" || proc == "powerpnt.exe";
-}
-
 static std::string try_clipboard_fallback() {
     TerminalKind term = detect_foreground_terminal();
     // Never inject Ctrl+C into legacy consoles (cmd/conhost/powershell) where it sends SIGINT!
@@ -1181,9 +1175,10 @@ static std::string try_clipboard_fallback() {
 
     send_ctrl_c(term == TerminalKind::ModernCtrlShiftC);
 
-    // Fast 4ms polling: exits in 4-16ms on normal apps; allows up to 240ms on Office/OneNote
-    // and handles EmptyClipboard() bumping sequence BEFORE SetClipboardData() arrives.
-    const int max_wait_ms = is_slow_clipboard_office_app() ? 240 : 120;
+    // Universal adaptive polling:
+    // - Fast-exits in 4-12ms as soon as text arrives.
+    // - Fast-fails at 120ms if the target app never touches the clipboard (empty selection).
+    // - Automatically extends up to 240ms once clipboard sequence changes (slow rich-format serialization).
     const auto t_start = std::chrono::steady_clock::now();
     bool seq_changed = false;
     auto t_seq_changed = t_start;
@@ -1192,7 +1187,8 @@ static std::string try_clipboard_fallback() {
     for (;;) {
         auto now = std::chrono::steady_clock::now();
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - t_start).count();
-        if (elapsed_ms >= max_wait_ms) break;
+        if (!seq_changed && elapsed_ms >= 120) break;
+        if (elapsed_ms >= 240) break;
 
         int step_ms = (elapsed_ms < 60) ? 4 : 8;
         std::this_thread::sleep_for(std::chrono::milliseconds(step_ms));
@@ -1210,7 +1206,7 @@ static std::string try_clipboard_fallback() {
             }
             auto since_change_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - t_seq_changed).count();
-            if (since_change_ms >= 90) {
+            if (since_change_ms >= 120) {
                 read_clipboard_text_utf8(captured);
                 break;
             }
@@ -1298,28 +1294,35 @@ std::string capture_word_at(POINT cursor_pt, const std::string& mode, uint64_t c
     const UINT dbl_ms = GetDoubleClickTime();
     const uint64_t dbl_window = (dbl_ms > 80) ? static_cast<uint64_t>(dbl_ms - 60) : 350;
     const bool within_dbl = (click_elapsed_ms > 0 && click_elapsed_ms < dbl_window);
-    const bool is_office = is_slow_clipboard_office_app();
 
-    // On Office/OneNote where Ctrl+Click does not pair with a plain click, send a full fresh double/triple click;
-    // on standard apps within the double-click window, 1 click completes a clean double-click (~60ms total!).
-    int num_clicks = sentence_mode
-        ? ((within_dbl && !is_office) ? 2 : 3)
-        : ((within_dbl && !is_office) ? 1 : 2);
-
-    for (int i = 0; i < num_clicks; ++i) {
-        INPUT click[2] = {};
-        click[0].type = INPUT_MOUSE;
-        click[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-        click[1].type = INPUT_MOUSE;
-        click[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
-        SendInput(2, click, sizeof(INPUT));
-        if (i + 1 < num_clicks) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    auto send_clicks = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            INPUT click[2] = {};
+            click[0].type = INPUT_MOUSE;
+            click[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            click[1].type = INPUT_MOUSE;
+            click[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            SendInput(2, click, sizeof(INPUT));
+            if (i + 1 < n) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
         }
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(is_office ? 50 : 38));
+    };
+
+    // Universal fast path: 1 click completes double-click when within double-click window (~50ms total).
+    int num_clicks = sentence_mode ? (within_dbl ? 2 : 3) : (within_dbl ? 1 : 2);
+    send_clicks(num_clicks);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
 
     std::string text = try_clipboard_fallback();
+
+    // Universal retry: if an app did not pair Ctrl+Click with a plain click, send one clean double/triple click.
+    if (text.empty() && within_dbl) {
+        SetCursorPos(cursor_pt.x, cursor_pt.y);
+        send_clicks(sentence_mode ? 3 : 2);
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        text = try_clipboard_fallback();
+    }
 
     if (!sentence_mode) {
         // Guard against apps (e.g. Word) where Ctrl+Click selected a whole sentence:

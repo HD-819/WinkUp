@@ -43,7 +43,6 @@ constexpr UINT WM_APP_OCR_INSTALL_DONE = WM_APP + 209;
 constexpr UINT_PTR TIMER_HOLD            = 1;
 constexpr UINT_PTR TIMER_HOOK_WATCHDOG   = 3;
 constexpr UINT_PTR TIMER_CONSOLE_REFRESH = 4;
-constexpr UINT_PTR TIMER_IDLE_TRIM       = 5;
 
 constexpr UINT ID_TRAY_CONSOLE     = 1001;
 constexpr UINT ID_TRAY_INCOGNITO   = 1002;
@@ -114,11 +113,10 @@ static std::string dump_json(const json& j) {
     return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
-static void schedule_idle_trim(UINT override_ms = 0) {
-    if (!g_app.msg_hwnd) return;
-    // Keep popup & SQLite hot during active reading; only deep-suspend after long idle (5 min, or 60s in Geek Mode)
-    UINT delay_ms = override_ms > 0 ? override_ms : (g_app.config.geek_mode ? 60000u : 300000u);
-    SetTimer(g_app.msg_hwnd, TIMER_IDLE_TRIM, delay_ms, nullptr);
+static void release_console_caches() {
+    std::lock_guard<std::mutex> lk(g_app.pending_mu);
+    g_app.cached_apps_json.clear();
+    g_app.cached_apps_json.shrink_to_fit();
 }
 
 static void enqueue_console_msg(std::string msg, bool refresh_state = false) {
@@ -350,15 +348,11 @@ static void handle_popup_message(const std::string& raw) {
 
         if (action == "ready") {
             g_app.popup_win.mark_page_ready();
-            if (!g_app.popup_win.is_active()) {
-                schedule_idle_trim(8000);
-            }
         } else if (action == "close") {
             ++g_app.lookup_seq;
             g_app.popup_pinned = false;
             g_app.popup_win.hide();
             sync_popup_hook_state();
-            schedule_idle_trim();
         } else if (action == "resize") {
             int w = j.value("width", 372);
             int h = j.value("height", 280);
@@ -663,7 +657,7 @@ static void handle_console_message(const std::string& raw) {
             send_console_full_state();
         } else if (action == "hide_to_tray") {
             g_app.console_win.destroy();
-            schedule_idle_trim();
+            release_console_caches();
         } else if (action == "exit_app") {
             g_app.console_win.destroy();
             PostQuitMessage(0);
@@ -738,7 +732,6 @@ static void handle_console_message(const std::string& raw) {
             }
             g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
             g_app.console_win.apply_backdrop(dark, g_app.config.acrylic_enabled);
-            if (g_app.config.geek_mode) schedule_idle_trim();
             send_console_full_state();
         } else if (action == "set_geek_mode") {
             g_app.config.geek_mode = j.value("enabled", false);
@@ -753,7 +746,6 @@ static void handle_console_message(const std::string& raw) {
                 }
             }
             g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
-            if (g_app.config.geek_mode) schedule_idle_trim();
             send_console_full_state();
         } else if (action == "set_silent_on_close") {
             g_app.config.silent_on_close = j.value("enabled", true);
@@ -993,7 +985,7 @@ static void open_console_window() {
             if (!g_app.config.silent_on_close) {
                 PostQuitMessage(0);
             } else {
-                schedule_idle_trim();
+                release_console_caches();
             }
         },
         g_app.config.acrylic_enabled
@@ -1120,38 +1112,22 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial
                 return;
             }
 
-            // Detect OneNote specifically: OneNote ignores Ctrl+C while LBUTTON is held down (and may Ctrl+Drag).
-            std::string fg_proc = utf::to_lower(selection::get_foreground_process_name());
-            bool is_onenote = (fg_proc == "onenote.exe" || fg_proc == "onenoteim.exe");
-
-            if (!is_onenote) {
-                // Fast path (browsers, PDF, Electron, Word, editors): capture immediately while still holding!
-                std::string text = utf::normalize_pdf_text(
-                    selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
-                if (!text.empty() && seq == g_app.lookup_seq.load()) {
-                    run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
-                    CoUninitialize();
-                    return;
-                }
-            } else {
-                // OneNote: try silent read-only UIA first; if empty while LBUTTON is down, defer to LBUTTONUP.
-                std::string text = utf::normalize_pdf_text(
-                    selection::capture_uia_only(anchor, /*allow_word_at_cursor=*/false));
-                if (!text.empty() && seq == g_app.lookup_seq.load()) {
-                    run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
-                    CoUninitialize();
-                    return;
-                }
+            // Universal fast path: capture immediately while holding (instant popup in browsers, PDFs, editors).
+            std::string text = utf::normalize_pdf_text(
+                selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
+            if (!text.empty() && seq == g_app.lookup_seq.load()) {
+                run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
+                CoUninitialize();
+                return;
             }
 
-            // Fallback: if VK_LBUTTON is still held down (e.g. OneNote or app that commits selection on mouse-up),
-            // arm pending release capture so releasing the mouse button triggers instant lookup.
+            // Universal fallback: if an app only commits drag-selection on mouse-up, arm release capture.
             if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) {
                 input_hook::set_pending_release_capture(true);
                 if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0 && input_hook::consume_pending_release_capture()) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(15));
                     if (seq == g_app.lookup_seq.load()) {
-                        std::string text = utf::normalize_pdf_text(
+                        text = utf::normalize_pdf_text(
                             selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
                         if (!text.empty() && seq == g_app.lookup_seq.load()) {
                             run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
@@ -1162,8 +1138,8 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial
                 return;
             }
 
-            // VK_LBUTTON was already released: capture directly with Ctrl+C fallback.
-            std::string text = utf::normalize_pdf_text(
+            // Button was released while capture was running: retry once now that selection is committed.
+            text = utf::normalize_pdf_text(
                 selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
             if (!text.empty() && seq == g_app.lookup_seq.load()) {
                 run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
@@ -1233,7 +1209,6 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                         }
                     }
                     g_app.popup_win.apply_backdrop(dark, g_app.config.acrylic_enabled && !g_app.config.geek_mode);
-                    if (g_app.config.geek_mode) schedule_idle_trim();
                     send_console_full_state();
                     break;
                 }
@@ -1275,23 +1250,6 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             if (wp == TIMER_CONSOLE_REFRESH) {
                 KillTimer(hwnd, TIMER_CONSOLE_REFRESH);
                 if (g_app.console_win.is_created()) send_console_full_state();
-                return 0;
-            }
-            if (wp == TIMER_IDLE_TRIM) {
-                KillTimer(hwnd, TIMER_IDLE_TRIM);
-                const bool popup_idle = !g_app.popup_win.is_active();
-                const bool console_closed = !g_app.console_win.is_created();
-                if (popup_idle) {
-                    g_app.popup_win.trim_memory(/*suspend_now=*/true);
-                }
-                if (g_app.dict_mgr) g_app.dict_mgr->trim_memory();
-                g_app.storage.trim_memory();
-                if (console_closed) {
-                    std::lock_guard<std::mutex> lk(g_app.pending_mu);
-                    g_app.cached_apps_json.clear();
-                    g_app.cached_apps_json.shrink_to_fit();
-                }
-                WebViewWindow::trim_process_working_sets();
                 return 0;
             }
             if (wp == TIMER_HOOK_WATCHDOG) {
@@ -1449,7 +1407,6 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 ++g_app.lookup_seq;
                 g_app.popup_win.hide();
                 sync_popup_hook_state();
-                schedule_idle_trim();
             }
             return 0;
 
@@ -1464,7 +1421,6 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 g_app.pending_popup_has_anchor = false;
             }
             if (!payload.empty()) {
-                KillTimer(hwnd, TIMER_IDLE_TRIM);
                 ensure_popup_created();
                 if (!g_app.popup_pinned || !g_app.popup_win.is_visible()) {
                     int init_w = g_app.config.geek_mode ? 344 : 372;
@@ -1499,7 +1455,6 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     // If the popup was closed or suspended while an async lookup/OCR was running,
                     // reopen it at the saved anchor point (including valid (0, 0) coordinates).
                     if (has_anchor) {
-                        KillTimer(hwnd, TIMER_IDLE_TRIM);
                         ensure_popup_created();
                         int init_w = g_app.config.geek_mode ? 344 : 372;
                         int init_h = g_app.config.geek_mode ? 200 : 280;
@@ -1697,9 +1652,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR lpCmdLine, int) {
 
     // Always open console window on app launch (no silent startup)
     open_console_window();
-
-    // Schedule initial idle trim so hidden popup suspends shortly after startup
-    schedule_idle_trim(8000);
 
     // Perform one silent background update check shortly after launch
     std::thread([]() {

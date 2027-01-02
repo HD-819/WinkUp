@@ -680,58 +680,11 @@ void WebViewWindow::resume_if_suspended() {
 }
 
 void WebViewWindow::suspend_if_hidden() {
-    if (!is_popup_ || !ready_ || !webview_) return;
-    if (is_active() || (bloom_sync_ && bloom_sync_->animating.load())) return;
-    if (suspended_ || suspending_) return;
-
-    if (controller_) controller_->put_IsVisible(FALSE);
-
-    ComPtr<ICoreWebView2_3> wv3;
-    if (FAILED(webview_.As(&wv3)) || !wv3) return;
-
-    suspending_ = true;
-    want_resume_ = false;
-    auto alive = alive_;
-    auto* cb = new TrySuspendCompletedHandler([this, alive](HRESULT hr, BOOL is_successful) -> HRESULT {
-        if (!alive->load()) return S_OK;
-        suspending_ = false;
-        if (SUCCEEDED(hr) && is_successful) {
-            suspended_ = true;
-        }
-        // If a lookup woke the popup while TrySuspend was in flight, immediately resume and flush
-        if (want_resume_ || is_active()) {
-            want_resume_ = false;
-            resume_if_suspended();
-            if (controller_) controller_->put_IsVisible(TRUE);
-            if (!pending_msg_.empty() && webview_) {
-                std::wstring w = utf::to_wide(pending_msg_);
-                pending_msg_.clear();
-                webview_->PostWebMessageAsJson(w.c_str());
-            }
-            return S_OK;
-        }
-        trim_process_working_sets();
-        return S_OK;
-    });
-
-    HRESULT hr = wv3->TrySuspend(cb);
-    cb->Release();
-    if (FAILED(hr)) {
-        suspending_ = false;
-    }
+    // Idle suspend intentionally disabled: keep popup WebView2 always resident for instant lookup.
 }
 
-void WebViewWindow::trim_memory(bool suspend_now) {
-    if (suspend_now && is_popup_ && !is_active()) {
-        suspend_if_hidden();
-    }
-    if (webview_) {
-        UINT32 bpid = 0;
-        if (SUCCEEDED(webview_->get_BrowserProcessId(&bpid)) && bpid > 0) {
-            trim_pid_working_set(static_cast<DWORD>(bpid));
-        }
-    }
-    trim_process_working_sets();
+void WebViewWindow::trim_memory(bool) {
+    // No-op: avoid paging out or suspending the always-resident popup renderer.
 }
 
 void WebViewWindow::mark_page_ready() {
