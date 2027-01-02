@@ -116,7 +116,8 @@ static std::string dump_json(const json& j) {
 
 static void schedule_idle_trim(UINT override_ms = 0) {
     if (!g_app.msg_hwnd) return;
-    UINT delay_ms = override_ms > 0 ? override_ms : (g_app.config.geek_mode ? 3000u : 15000u);
+    // Keep popup & SQLite hot during active reading; only deep-suspend after long idle (5 min, or 60s in Geek Mode)
+    UINT delay_ms = override_ms > 0 ? override_ms : (g_app.config.geek_mode ? 60000u : 300000u);
     SetTimer(g_app.msg_hwnd, TIMER_IDLE_TRIM, delay_ms, nullptr);
 }
 
@@ -1111,7 +1112,7 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial
                 settled_ms += step_ms;
             }
 
-            // Do NOT gate Ctrl+C on saw_ibeam (OneNote, PDF viewers, Electron apps often show arrow cursor).
+            // Do NOT gate Ctrl+C on saw_ibeam (OneNote, PDF viewers, Electron apps often show custom cursors).
             // Only reject explicit non-text action cursors or verified non-text controls when not over I-beam.
             if (selection::is_non_text_action_cursor() ||
                 (!saw_ibeam && selection::is_non_text_control_at(anchor))) {
@@ -1119,24 +1120,38 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial
                 return;
             }
 
-            // 1. Try silent read-only UIA selection first — shows popup immediately while still holding!
-            std::string text = utf::normalize_pdf_text(
-                selection::capture_uia_only(anchor, /*allow_word_at_cursor=*/false));
-            if (!text.empty() && seq == g_app.lookup_seq.load()) {
-                run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
-                CoUninitialize();
-                return;
+            // Detect OneNote specifically: OneNote ignores Ctrl+C while LBUTTON is held down (and may Ctrl+Drag).
+            std::string fg_proc = utf::to_lower(selection::get_foreground_process_name());
+            bool is_onenote = (fg_proc == "onenote.exe" || fg_proc == "onenoteim.exe");
+
+            if (!is_onenote) {
+                // Fast path (browsers, PDF, Electron, Word, editors): capture immediately while still holding!
+                std::string text = utf::normalize_pdf_text(
+                    selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
+                if (!text.empty() && seq == g_app.lookup_seq.load()) {
+                    run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
+                    CoUninitialize();
+                    return;
+                }
+            } else {
+                // OneNote: try silent read-only UIA first; if empty while LBUTTON is down, defer to LBUTTONUP.
+                std::string text = utf::normalize_pdf_text(
+                    selection::capture_uia_only(anchor, /*allow_word_at_cursor=*/false));
+                if (!text.empty() && seq == g_app.lookup_seq.load()) {
+                    run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
+                    CoUninitialize();
+                    return;
+                }
             }
 
-            // 2. UIA returned empty: if VK_LBUTTON is STILL physically held down, defer Ctrl+C until
-            //    WM_LBUTTONUP (prevents breaking OneNote/Word drag selection or triggering Ctrl+Drag).
+            // Fallback: if VK_LBUTTON is still held down (e.g. OneNote or app that commits selection on mouse-up),
+            // arm pending release capture so releasing the mouse button triggers instant lookup.
             if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0) {
                 input_hook::set_pending_release_capture(true);
-                // Guard against race where user released LBUTTON just before set_pending_release_capture(true)
                 if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0 && input_hook::consume_pending_release_capture()) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(15));
                     if (seq == g_app.lookup_seq.load()) {
-                        text = utf::normalize_pdf_text(
+                        std::string text = utf::normalize_pdf_text(
                             selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
                         if (!text.empty() && seq == g_app.lookup_seq.load()) {
                             run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
@@ -1147,8 +1162,8 @@ static void trigger_lookup_at(POINT pt, bool verify_stable = false, bool initial
                 return;
             }
 
-            // 3. VK_LBUTTON was already released: capture directly with Ctrl+C fallback.
-            text = utf::normalize_pdf_text(
+            // VK_LBUTTON was already released: capture directly with Ctrl+C fallback.
+            std::string text = utf::normalize_pdf_text(
                 selection::capture_text(anchor, /*allow_word_at_cursor=*/false, /*allow_ctrl_c=*/true));
             if (!text.empty() && seq == g_app.lookup_seq.load()) {
                 run_lookup_pipeline(text, anchor, seq, cfg_copy, false, true);
@@ -1348,8 +1363,8 @@ static LRESULT CALLBACK tray_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             AppConfig cfg_copy = g_app.config;
             std::thread([pt, seq, cfg_copy]() {
                 CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-                // Allow OneNote/Word/Electron to commit the drag selection after WM_LBUTTONUP
-                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                // Brief settle so OneNote/Word/Electron commits selection after WM_LBUTTONUP
+                std::this_thread::sleep_for(std::chrono::milliseconds(15));
                 if (seq != g_app.lookup_seq.load()) {
                     CoUninitialize();
                     return;

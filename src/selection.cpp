@@ -1137,36 +1137,33 @@ static bool release_held_modifiers(int post_sleep_ms = 10) {
 }
 
 static void send_ctrl_c(bool use_ctrl_shift_c) {
-    release_held_modifiers(10);
+    release_held_modifiers(5);
 
     if (use_ctrl_shift_c) {
-        INPUT mods_down[2] = {
+        INPUT seq[6] = {
             make_key_input(VK_LCONTROL, 0),
-            make_key_input(VK_LSHIFT, 0)
-        };
-        SendInput(2, mods_down, sizeof(INPUT));
-        std::this_thread::sleep_for(std::chrono::milliseconds(6));
-
-        INPUT seq[4] = {
+            make_key_input(VK_LSHIFT, 0),
             make_key_input('C', 0),
             make_key_input('C', KEYEVENTF_KEYUP),
             make_key_input(VK_LSHIFT, KEYEVENTF_KEYUP),
             make_key_input(VK_LCONTROL, KEYEVENTF_KEYUP)
         };
-        SendInput(4, seq, sizeof(INPUT));
+        SendInput(6, seq, sizeof(INPUT));
     } else {
-        INPUT ctrl_down = make_key_input(VK_LCONTROL, 0);
-        SendInput(1, &ctrl_down, sizeof(INPUT));
-        // Small gap ensures Office / OneNote / Electron message loops register Ctrl before 'C'
-        std::this_thread::sleep_for(std::chrono::milliseconds(6));
-
-        INPUT seq[3] = {
+        INPUT seq[4] = {
+            make_key_input(VK_LCONTROL, 0),
             make_key_input('C', 0),
             make_key_input('C', KEYEVENTF_KEYUP),
             make_key_input(VK_LCONTROL, KEYEVENTF_KEYUP)
         };
-        SendInput(3, seq, sizeof(INPUT));
+        SendInput(4, seq, sizeof(INPUT));
     }
+}
+
+static bool is_slow_clipboard_office_app() {
+    std::string proc = utf::to_lower(get_foreground_process_name());
+    return proc == "onenote.exe" || proc == "onenoteim.exe" ||
+           proc == "winword.exe" || proc == "excel.exe" || proc == "powerpnt.exe";
 }
 
 static std::string try_clipboard_fallback() {
@@ -1184,8 +1181,9 @@ static std::string try_clipboard_fallback() {
 
     send_ctrl_c(term == TerminalKind::ModernCtrlShiftC);
 
-    // Smart adaptive polling up to 280ms:
-    // Handles Office / OneNote EmptyClipboard() bumping sequence BEFORE SetClipboardData() arrives.
+    // Fast 4ms polling: exits in 4-16ms on normal apps; allows up to 240ms on Office/OneNote
+    // and handles EmptyClipboard() bumping sequence BEFORE SetClipboardData() arrives.
+    const int max_wait_ms = is_slow_clipboard_office_app() ? 240 : 120;
     const auto t_start = std::chrono::steady_clock::now();
     bool seq_changed = false;
     auto t_seq_changed = t_start;
@@ -1194,9 +1192,9 @@ static std::string try_clipboard_fallback() {
     for (;;) {
         auto now = std::chrono::steady_clock::now();
         auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - t_start).count();
-        if (elapsed_ms >= 280) break;
+        if (elapsed_ms >= max_wait_ms) break;
 
-        int step_ms = (elapsed_ms < 120) ? 6 : 10;
+        int step_ms = (elapsed_ms < 60) ? 4 : 8;
         std::this_thread::sleep_for(std::chrono::milliseconds(step_ms));
 
         DWORD seq_now = GetClipboardSequenceNumber();
@@ -1212,8 +1210,7 @@ static std::string try_clipboard_fallback() {
             }
             auto since_change_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - t_seq_changed).count();
-            if (since_change_ms >= 120) {
-                // One final attempt after waiting out delayed SetClipboardData
+            if (since_change_ms >= 90) {
                 read_clipboard_text_utf8(captured);
                 break;
             }
@@ -1278,40 +1275,37 @@ std::string capture_word_at(POINT cursor_pt, const std::string& mode, uint64_t c
 
     const bool sentence_mode = (mode == "sentence");
 
-    // Step 1 (Fast, Zero-Disruption UIA First): in word mode, try TextUnit_Word directly
-    // with bounding-rect proximity verification so OneNote/Word/Edge/VS Code work with zero clicks.
-    if (!sentence_mode) {
-        std::string uia_raw = try_uia_unit_at(cursor_pt, TextUnit_Word, 80);
-        std::string uia_word = utf::strip_surrounding_punct(utf::normalize_pdf_text(uia_raw));
-        if (is_clean_single_uia_word(uia_word)) {
-            return uia_word;
-        }
-    }
-
-    // UIPI or legacy console guard: cannot/must not inject synthetic clicks + Ctrl+C
+    // UIPI or legacy console guard: use read-only UIA instead of synthetic clicks + Ctrl+C
     if ((is_foreground_elevated() && !is_self_elevated()) ||
         detect_foreground_terminal() == TerminalKind::LegacyConsole) {
-        if (sentence_mode) {
-            std::string sent = utf::normalize_pdf_text(try_uia_unit_at(cursor_pt, TextUnit_Paragraph, 1200));
-            if (sent.empty()) {
-                sent = utf::normalize_pdf_text(try_uia_unit_at(cursor_pt, TextUnit_Line, 600));
-            }
-            return sent;
+        if (!sentence_mode) {
+            std::string uia_word = utf::strip_surrounding_punct(
+                utf::normalize_pdf_text(try_uia_unit_at(cursor_pt, TextUnit_Word, 80)));
+            return is_clean_single_uia_word(uia_word) ? uia_word : std::string();
         }
-        return {};
+        std::string sent = utf::normalize_pdf_text(try_uia_unit_at(cursor_pt, TextUnit_Paragraph, 1200));
+        if (sent.empty()) {
+            sent = utf::normalize_pdf_text(try_uia_unit_at(cursor_pt, TextUnit_Line, 600));
+        }
+        return sent;
     }
 
-    // Step 2 (Synthetic Click + Upgraded Clipboard Fallback)
-    // Cleanly release Ctrl (and any other modifiers) with scan codes, then settle ~60ms
-    // so target apps finish processing Ctrl+Click release before our fresh double/triple click.
-    (void)click_elapsed_ms;
-    release_held_modifiers(0);
-    std::this_thread::sleep_for(std::chrono::milliseconds(15));
-    std::this_thread::sleep_for(std::chrono::milliseconds(45));
-
+    // Fast path: release Ctrl cleanly (~6ms) and immediately perform crisp word/sentence click + Ctrl+C.
+    // Avoids running slow cross-process UIA RangeFromPoint before clicking on Chrome/Electron/Office.
+    release_held_modifiers(6);
     SetCursorPos(cursor_pt.x, cursor_pt.y);
 
-    const int num_clicks = sentence_mode ? 3 : 2;
+    const UINT dbl_ms = GetDoubleClickTime();
+    const uint64_t dbl_window = (dbl_ms > 80) ? static_cast<uint64_t>(dbl_ms - 60) : 350;
+    const bool within_dbl = (click_elapsed_ms > 0 && click_elapsed_ms < dbl_window);
+    const bool is_office = is_slow_clipboard_office_app();
+
+    // On Office/OneNote where Ctrl+Click does not pair with a plain click, send a full fresh double/triple click;
+    // on standard apps within the double-click window, 1 click completes a clean double-click (~60ms total!).
+    int num_clicks = sentence_mode
+        ? ((within_dbl && !is_office) ? 2 : 3)
+        : ((within_dbl && !is_office) ? 1 : 2);
+
     for (int i = 0; i < num_clicks; ++i) {
         INPUT click[2] = {};
         click[0].type = INPUT_MOUSE;
@@ -1320,10 +1314,10 @@ std::string capture_word_at(POINT cursor_pt, const std::string& mode, uint64_t c
         click[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
         SendInput(2, click, sizeof(INPUT));
         if (i + 1 < num_clicks) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(18));
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(65));
+    std::this_thread::sleep_for(std::chrono::milliseconds(is_office ? 50 : 38));
 
     std::string text = try_clipboard_fallback();
 
