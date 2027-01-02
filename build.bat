@@ -39,7 +39,7 @@ if not exist build mkdir build
 
 echo [1/3] Compiling SQLite3 amalgamation...
 if not exist build\sqlite3.obj (
-    cl /nologo /O2 /MD /c /DSQLITE_THREADSAFE=1 /DSQLITE_ENABLE_FTS5 third_party\sqlite\sqlite3.c /Fobuild\sqlite3.obj
+    cl /nologo /O2 /MT /c /DSQLITE_THREADSAFE=1 /DSQLITE_ENABLE_FTS5 third_party\sqlite\sqlite3.c /Fobuild\sqlite3.obj
     if errorlevel 1 exit /b 1
 )
 
@@ -48,7 +48,7 @@ rc /nologo /fo build\app.res src\app.rc
 if errorlevel 1 exit /b 1
 
 echo [3/3] Compiling WinkUp C++20 sources...
-cl /nologo /std:c++20 /O2 /MD /EHsc /utf-8 /W3 /DUNICODE /D_UNICODE ^
+cl /nologo /std:c++20 /O2 /MT /EHsc /utf-8 /W3 /DUNICODE /D_UNICODE /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR ^
     /Ithird_party\webview2 /Ithird_party\sqlite /Ithird_party\json ^
     src\main.cpp src\storage.cpp src\dict_manager.cpp src\selection.cpp src\hook.cpp src\webview_host.cpp src\ocr.cpp src\updater.cpp ^
     build\app.res build\sqlite3.obj third_party\webview2\WebView2LoaderStatic.lib ^
